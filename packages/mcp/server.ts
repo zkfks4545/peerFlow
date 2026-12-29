@@ -1,4 +1,9 @@
-import { isAbsolute } from "node:path";
+import { createHash,randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { z } from "zod";
+import { isAbsolute,join } from "node:path";
 import { parseArgs } from "node:util";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -7,9 +12,20 @@ import { identifier, Rejected, tools } from "../core/protocol.js";
 import { ReviewStore } from "../storage/sqlite.js";
 
 async function start() {
-  const { values: { db, actor, root, worktrees } } = parseArgs({ options: {
-    worktrees: { type: "boolean" }, root: { type: "string" }, db: { type: "string" }, actor: { type: "string" },
+  const { values: { db: explicitDb, actor, root: explicitRoot, worktrees, auto } } = parseArgs({ options: {
+    auto: { type:"boolean" }, worktrees: { type: "boolean" }, root: { type: "string" }, db: { type: "string" }, actor: { type: "string" },
   } });
+  let db=explicitDb;
+  let root=explicitRoot;
+  if(auto){
+    let project=realpathSync(process.cwd());
+    try {
+      root=realpathSync(execFileSync("git",["rev-parse","--show-toplevel"],{encoding:"utf8",stdio:"pipe"}).trim());
+      project=root;
+    } catch { root=undefined; }
+    const key=createHash("sha256").update(process.platform==="win32"?project.toLowerCase():project).digest("hex");
+    db=join(process.env.LOCALAPPDATA || join(homedir(),"AppData","Local"),"PeerFlow","projects",key+".sqlite");
+  }
   if (!db || !isAbsolute(db) || !actor || !identifier.safeParse(actor).success) {
     console.error("Usage: node dist/mcp/server.js --db <absolute path to PeerFlow.sqlite> --actor <peer-id>");
     process.exitCode = 2;
@@ -18,6 +34,15 @@ async function start() {
 
   const store = new ReviewStore(db, Date.now, root, worktrees);
   const server = new McpServer({ name: "peerflow", version: "0.1.0" });
+  if(auto) server.registerTool("start_peerflow",{
+    description:"Start PeerFlow with Claude in the current project. Choose Build for development or Review for design. Reuse returned sessionId.",
+    inputSchema:z.object({mode:z.enum(["Review","Build"]),goal:z.string(),constraints:z.string(),acceptance:z.string(),
+      maxCalls:z.int().min(1).max(100).default(4),maxRounds:z.int().min(1).max(10).default(2)})
+  },input=>{
+    const sessionId="pf-"+randomUUID();
+    const result=store.run(actor,"convene",{...input,sessionId,requestId:"start",peer:actor==="codex"?"claude":"codex"});
+    return {content:[{type:"text",text:JSON.stringify({...result,gitChecks:!!root})}]};
+  });
   // A small, non-interactive invitation card for MCP clients that display UI resources.
   const mimeType = "text/html;profile=mcp-app";
   server.registerResource("review-invitation", new ResourceTemplate("ui://peerflow/sessions/{sessionId}", { list: undefined }),

@@ -1,9 +1,15 @@
 ---
 name: peerflow
-description: Run a two-agent PeerFlow Review through the peerflow MCP server in Cerium. Use when asked for independent proposals, mutual challenge and a jointly reviewed specification. Use Build for implementation and independent verification.
+description: "Use when the user mentions PeerFlow, including 'PeerFlow로 Claude랑 같이 개발해줘'. Start Cerium collaboration automatically. Build for implementation, Review for design."
 ---
 
 # PeerFlow Review and Build
+
+In Cerium Work, use the user's current task and project. Ask only for a missing goal. For a new session call start_peerflow once with mode Build for development, Review for design, goal, constraints, acceptance and the user's caps (default maxCalls 4). This replaces convene. Keep sessionId. If the tool is disabled, report that and stop. If an existing session is specified, join it instead.
+
+Codex lead: propose first. Use Cerium list_models to select Claude. Before each spawn_agent or continue_agent reserve_call and check the remaining budget. Spawn exactly one Claude with worktree=false and includeUserMcpServers=false. Use the same project and permitted tools. Never enable unrelated MCPs. Send the session ID, assigned stage and these instructions, without your draft:
+"Use the peerflow skill. In this isolated child, use PeerFlow MCP directly when available. Otherwise use the installed single-server MCP client in the current project with ordinary shell permissions: node \"{{BRIDGE}}\" TOOL_NAME 'JSON_OBJECT'. Include sessionId in each call and unique requestId in writes. First get_context, join_session, propose independently, then get_context and challenge only real defects. Return concise receipts. Do not spawn agents."
+If shell or MCP is denied, respect that decision. In each follow-up instruct Claude to recheck every own issue, submit the appropriate tools and evidence, and approve only the exact verified version. For Build, lead edits real files after reserve_scope and submits actual changes. Claude reads files, checks results and calls submit_evidence and review_result. Use one follow-up for spec review and another for implementation review. Do not finalize early.
 
 For Build, convene with mode Build. Include tasks in every revise, each with a stable id, description, exact relative paths and dependsOn in topological order. After commit_spec, list_tasks, claim_task and reserve_scope before edits. Submit changed paths and result, plus source for artifact-only sessions. The other participant inspects the exact revision, submits evidence and calls review_result. Report failed checks accurately. On rejection revise the result and request fresh evidence. Use request_reopen with affected task IDs for changed requirements. Finalize only after all tasks are verified.
 

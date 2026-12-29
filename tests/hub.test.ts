@@ -1,0 +1,75 @@
+import { it,expect } from "vitest";
+import { mkdtempSync,writeFileSync,mkdirSync,readFileSync,rmSync,existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+function fixture(){
+  const home = mkdtempSync(join(tmpdir(),"pf 설치 "));
+  const codex = join(home,".codex","config.toml");
+  const claude = join(home,".claude.json");
+  mkdirSync(join(home,".codex"));
+  writeFileSync(codex,"# preserve\n[other]\nsetting = true\n");
+  writeFileSync(claude,JSON.stringify({mcpServers:{other:{command:"other"}},custom:42}));
+  const run = (action:string)=>execFileSync(process.execPath,["scripts/hub-install.mjs",action,"--fixture",home],{stdio:"pipe"});
+  return {home,codex,claude,run,cleanup:()=>rmSync(home,{recursive:true,force:true,maxRetries:4})};
+}
+it("installs once, updates, preserves settings edited later and removes owned files",()=>{
+  const {home,codex,claude,run,cleanup}=fixture();
+  try {
+    run("install"); run("install"); run("update");
+    const config = readFileSync(codex,"utf8");
+    expect(config.match(/\[mcp_servers.peerflow\]/g)).toHaveLength(1);
+    expect(JSON.parse(readFileSync(claude,"utf8")).mcpServers.peerflow.args).toContain("claude");
+    for (const p of [".codex",".claude"]) expect(existsSync(join(home,p,"skills/peerflow/SKILL.md"))).toBe(true);
+    writeFileSync(codex,config+"\n[extra]\nnumber = 4\n");
+    run("uninstall");
+    expect(readFileSync(codex,"utf8")).toContain("[extra]");
+    expect(readFileSync(codex,"utf8")).not.toContain("peerflow");
+    expect(JSON.parse(readFileSync(claude,"utf8"))).toEqual({mcpServers:{other:{command:"other"}},custom:42});
+    expect(existsSync(join(home,".claude/skills/peerflow/SKILL.md"))).toBe(false);
+  } finally {cleanup();}
+},30000);
+it("refuses a preexisting name without changing either config",()=>{
+  const {codex,claude,run,cleanup}=fixture();
+  try {
+    const original=readFileSync(codex,"utf8");
+    writeFileSync(claude,'{"mcpServers":{"peerflow":{"command":"other"}}}');
+    expect(()=>run("install")).toThrow();
+    expect(readFileSync(codex,"utf8")).toBe(original);
+  } finally {cleanup();}
+});
+it("protects an inline TOML registration",()=>{
+  const {codex,run,cleanup}=fixture();
+  try {
+    const inline='mcp_servers = { peerflow = {command = "other"} }\n';
+    writeFileSync(codex,inline);
+    expect(()=>run("install")).toThrow();
+    expect(readFileSync(codex,"utf8")).toBe(inline);
+  } finally {cleanup();}
+});
+it("shares session within a folder and isolates a second folder",async()=>{
+  const {home,run,claude,cleanup}=fixture();
+  const clients: Client[]=[];
+  try {
+    run("install");
+    const config=JSON.parse(readFileSync(claude,"utf8")).mcpServers.peerflow;
+    async function connect(folder:string,actor:string){
+      const cwd=join(home,folder);
+      mkdirSync(cwd,{recursive:true});
+      const client=new Client({name:"test",version:"1"});
+      clients.push(client);
+      await client.connect(new StdioClientTransport({...config,args:config.args.map((s:string)=>s==="claude"?actor:s),cwd,env:{...process.env,LOCALAPPDATA:home} as Record<string,string>}));
+      return client;
+    }
+    const a=await connect("one","codex"), b=await connect("one","claude"), other=await connect("two","claude");
+    const response=await a.callTool({name:"start_peerflow",arguments:{mode:"Review",goal:"goal",acceptance:"tests",constraints:"local"}});
+    const {sessionId}=JSON.parse((response.content as {text:string}[])[0]!.text);
+    expect(sessionId).toBeTruthy();
+    const read={name:"get_context",arguments:{sessionId}};
+    expect((await b.callTool(read)).isError).toBeFalsy();
+    expect((await other.callTool(read)).isError).toBe(true);
+  } finally {await Promise.allSettled(clients.map(c=>c.close()));cleanup();}
+},30000);

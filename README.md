@@ -2,6 +2,16 @@
 
 두 참여자가 독립 제안과 반박을 거쳐 명세를 확정하고 구현 결과를 교차 검토하는 로컬 MCP 서버다. [프로젝트 요구사항](project.md) · [개발 계획](DEVELOPMENT_PLAN.md)
 
+## Cerium에서 한 번에 설치하기
+
+Windows에서 Cerium, Git, Node.js 24.11 이상과 로그인된 Codex·Claude CLI를 준비한다. 이 폴더의 **install.cmd**를 실행한다. 기존 프로필은 로컬 %LOCALAPPDATA%\\PeerFlow\\backups에 백업된다. 백업에는 개인 설정이 포함되므로 공유하지 않는다. 설치 폴더는 그대로 유지한다. Cerium 위치가 다르면 PEERFLOW_CERIUM_EXE에 실행 파일 경로를 설정한다.
+
+1. Cerium의 Settings → Projects에서 프로젝트를 선택한다. MCP servers와 Skills에서 peerflow를 확인한다. MCP는 프로젝트별, Codex 스킬은 전체, Claude 스킬은 프로젝트별로 전환된다.
+2. 새 Work에서 Codex를 선택한다. 예를 들어 “PeerFlow로 Claude랑 같이 개발해줘. README의 과제를 구현해줘.” 또는 “PeerFlow로 Claude와 이 설계를 Review해줘.”라고 입력한다.
+3. 두 제공자는 Git 루트별로 세션을 공유한다. Git이 없으면 실행 폴더별로 분리되고 실제 Git 변경 검사는 생략된다. Claude 자식은 외부 서버 일괄 연결을 끄고 설치된 전용 클라이언트를 사용할 수 있다. 일반 권한 확인이 나타날 수 있다. 사용량 한도는 요청에 명시한다. 데스크톱에서는 에이전트가 호출권을 예약하는 방식이다.
+
+업데이트는 새 버전의 소스를 받은 뒤 **update.cmd**로 재빌드하고 등록을 갱신한다. **uninstall.cmd**는 관리하는 등록과 스킬을 제거하고 백업과 프로젝트 DB를 보존한다. 기존 동명 항목 또는 직접 편집한 관리 항목과 충돌하면 설치가 중단된다. 변경 뒤 새 Work를 연다. [실환경 확인 기록](specs/HUB-001/acceptance.md)
+
 ## 새 PC에서 시작하기
 
 Git과 Node.js 24.11 이상을 준비한다. npm이 포함된 Node.js 또는 `package.json`에 지정된 버전의 pnpm이 필요하다. 처음 설치할 때는 패키지 다운로드를 위한 인터넷 연결이 필요하다.
