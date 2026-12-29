@@ -45,3 +45,10 @@ Claude CLI의 UsageReported 합계는 USD 0.6828686이다. 실제 청구액과 C
 
 - scripts/m7-recovery.mjs에서 Cerium 0.25.0 실제 헤드리스 호스트를 명세 확정 후 강제 종료했다. 새 호스트가 SQLite와 체크포인트를 읽어 epoch 2로 승계하고 한 번만 종료했다. 조기 승계, 중복 승계, 이전 운영자의 종료 요청은 모두 거절됐다. 시험 스크립트가 참여자 동작과 종료 확인을 담당했다.
 - scripts/m7-worktrees.mjs에서 두 stdio 서버와 별도 Node 프로세스가 실제 Git Worktree에 각각 모듈을 작성했다. 서로 다른 ID로 교차 검증하고 통합 브랜치에 병합했다. 충돌 감지, 병합 전 종료 거부, 병합 후 변조 차단, 통합 계산과 정상 종료가 통과했다. 두 시험은 모델을 호출하지 않는다.
+- 2026-12-29 커밋 63555c5의 최종 Build 1회는 Codex gpt-6.3-astra와 Claude claude-sonnet-5-5로 진행했다. 실측 137.121초, Claude 호출 예약 3회와 실제 전송 3회가 일치했다. 승인 상한은 Build 1회와 Claude 최대 4회였다. 명세 v1 승인 후 구현 revision 1을 Claude가 정적 검토했다. verified 작업 1건, 미해결 이견 0건, COMPLETED, 초안 MD 0개를 확인했다. 제출 소스와 출력 파일의 일치를 확인한 뒤 재전송·강제 종료·롤백·두 동시 요청 시험을 실행해 5개 모두 통과했다. 시험용 코드의 SQLite 잠금 재시도는 시간 상한이 없다.
+- 같은 날 최종 Build의 Claude CLI 보고액은 USD 0.1574711이다. 출처는 로컬 .peerflow/runs/build-oGHlGE/summary.json의 UsageReported 합계다. 별도 승인한 앞선 9회와 이번 1회의 Claude 보고액 합계는 USD 0.8403397이다. 실제 청구액 및 Codex 비용은 불명이다. 승계와 병합의 로컬 기록은 .peerflow/runs/{failover-Pgjdvv,worktrees-a7WZu9}/result.json이다.
+- build.test.ts에서 재시작 전 작성된 파일의 실제 내용이 인수 후에도 유지됨을 확인했다. 중복 인수 및 이전 소유자의 해제는 거부됐다. 새 담당자가 작업을 마친 뒤 상대가 검증하고 종료했다. 이 시험 보강은 실행 코드에 영향을 주지 않는다.
+
+## MVP 판정
+
+Windows 로컬 2인 PeerFlow MVP의 18개 인수 항목을 위 근거에 따라 통과로 판정한다. 호스트와 작업 복원은 자동화된 참여자 명령으로 확인했고 실제 모델은 별도의 Build에서 사용했다. 승계는 새 호스트에서 PeerFlow 상태를 복원하는 범위이며 기존 Cerium 대화의 자동 이전은 검증하지 않았다. 명세 차이는 버전별 조회로 확인한다. 사용자 결정이 필요한 경우 차단 사유 및 협업 지침에 따라 참여자가 선택지와 영향을 보고한다. 여러 Worktree의 병합은 Git에서 수행하고 PeerFlow가 병합 결과를 검사한다.

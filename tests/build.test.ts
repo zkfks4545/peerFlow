@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { ReviewStore } from "../packages/storage/sqlite.js";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -10,7 +10,10 @@ it("restores a checkpoint after restart, fences the old lead and recovers a rese
   const dir = mkdtempSync(join(tmpdir(),"pf-restart-"));
   const file = join(dir,"state.sqlite");
   let now = 0;
-  let store = new ReviewStore(file,()=>now);
+  const root = join(dir,"checkout");
+  mkdirSync(root);
+  execFileSync("git",["init","-q",root]);
+  let store = new ReviewStore(file,()=>now,root);
   try {
     const call = fixture(store,{successor:"b",leaseSeconds:1});
     call("a","revise",{baseVersion:0,specification:"spec",rationale:"ok",tasks:[{id:"t",description:"task",paths:["src"]}]});
@@ -18,18 +21,28 @@ it("restores a checkpoint after restart, fences the old lead and recovers a rese
     call("a","commit_spec",{version:1});
     call("a","claim_task",{version:1,taskId:"t"});
     call("a","reserve_scope",{version:1,taskId:"t",paths:["src"]});
+    writeFileSync(join(root,"src"),"half done");
     call("a","checkpoint",{note:"half done"});
     store.close();
     now = 1001;
-    store = new ReviewStore(file,()=>now);
+    store = new ReviewStore(file,()=>now,root);
     const action = (actor:string,name:string,args:object={})=>store.run(actor,name,{sessionId:"s",requestId:name+actor,...args});
     const handover = {epoch:1,evidence:"host stopped",hostStopped:true};
     expect(action("b","transfer_lead",handover)).toMatchObject({lead:"b",epoch:2});
     action("b","recover_task",{...handover,epoch:2,previous:"a",taskId:"t",version:1});
+    expect(readFileSync(join(root,"src"),"utf8")).toBe("half done");
+    expect(()=>action("b","recover_task",{...handover,requestId:"second",epoch:2,previous:"a",taskId:"t",version:1})).toThrow("INVALID_CLAIM");
     action("a","heartbeat");
+    expect(()=>action("a","release_task",{taskId:"t",version:1})).toThrow("NOT_TASK_OWNER");
     expect(()=>action("a","reserve_call")).toThrow("INITIATOR_ONLY");
     expect(store.run("b","list_tasks",{sessionId:"s"})).toMatchObject({tasks:[{owner:"b",reserved:["src"]}]});
     expect(store.run("b","get_context",{sessionId:"s"})).toMatchObject({runtime:{members:[{note:"half done"},{}]}});
+    writeFileSync(join(root,"src"),"half done + finished");
+    const task = {taskId:"t",version:1};
+    action("b","submit_result",{...task,changed:["src"],result:"finished"});
+    action("a","submit_evidence",{...task,revision:1,passed:true,evidence:"checked recovered file"});
+    action("a","review_result",{...task,revision:1,accept:true,reason:"verified"});
+    expect(action("b","finalize",{version:1})).toMatchObject({phase:"COMPLETED"});
   } finally {store.close();rmSync(dir,{recursive:true,force:true});}
 });
 
