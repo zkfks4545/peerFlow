@@ -120,6 +120,19 @@ describe("Review protocol", () => {
     expect(() => write("A", "commit_spec", { version: 1 })).toThrow("APPROVAL_REQUIRED");
   });
 
+  it("requires a previous resolution to be checked again on a revised specification", () => {
+    discuss(); challenge(); revise();
+    write("B", "resolve_challenge", { challengeId: 1, ...version1 });
+    write("B", "approve", version1);
+    revise(1);
+    const v2 = { requestId: "approve2", version: 2, evidence: "fix still present" };
+    expect(() => write("B", "approve", v2)).toThrow("BLOCKING_CHALLENGE");
+    write("B", "resolve_challenge", { ...v2, requestId: "check2", challengeId: 1 });
+    write("B", "approve", v2);
+    write("A", "commit_spec", { version: 2 });
+    expect(write("A", "finalize", { version: 2 })).toMatchObject({ unresolved: [] });
+  });
+
   it("does not put secret-looking text or pre-release blocker details into receipts", () => {
     pair();
     expect(() => write("A", "propose", { plan: "Bearer FAKE_EXAMPLE_CREDENTIAL", verification: "verify" })).toThrow("POSSIBLE_SECRET");

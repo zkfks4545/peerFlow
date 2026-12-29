@@ -2,25 +2,47 @@
 
 두 참여자가 같은 목표로 독립 제안을 작성하고, 반박과 수정 근거를 주고받은 뒤 명세 한 버전을 확정하는 로컬 MCP 서버다. [프로젝트 요구사항](project.md)과 [개발 계획](DEVELOPMENT_PLAN.md)의 M0 연동 시험, M1 협업 지침, M2~M3의 Review 기능 일부를 구현했다.
 
-## 바로 실행하기
+## 새 PC에서 시작하기
 
-이 PC의 `peerFlow` 폴더에서는 **`demo.cmd`를 더블클릭**한다. Git Worktree 두 개와 MCP 서버 두 개가 임시로 생성된다. 데모는 실제 모델을 호출하지 않으며 종료하면 자체 시험 폴더를 정리한다.
+Git과 Node.js 24.11 이상을 준비한다. npm이 포함된 Node.js 또는 `package.json`에 지정된 버전의 pnpm이 필요하다. 처음 설치할 때는 패키지 다운로드를 위한 인터넷 연결이 필요하다.
+
+```sh
+git clone https://github.com/zkfks4545/peerFlow.git
+cd peerFlow
+node scripts/setup.mjs
+```
+
+**Windows에서는 복제한 폴더에서 `setup.cmd`를 더블클릭**해도 된다. 설치부터 시연까지 한 번에 실행하려면 Windows는 `demo.cmd`, 공통 명령은 `node scripts/setup.mjs --demo`다. 일반 설치와 데모는 모델을 호출하지 않는다.
+
+설치 스크립트는 지정된 pnpm이 없으면 npm으로 `.peerflow/tools/`에 설치한다. 이후 잠금 파일에 고정된 의존성과 개발 도구를 복원하고 타입 검사, 빌드, 테스트를 실행한다. Git에서 제외한 파일은 다음과 같이 관리한다.
+
+| 경로 | 다른 PC에서의 처리 |
+|---|---|
+| `node_modules/`, `dist/` | 현재 운영체제에 맞게 설치하고 TypeScript에서 다시 빌드한다. |
+| `.peerflow/generated/` | 현재 PC의 경로로 Codex용 `codex.toml`과 Claude용 `claude.json` 등록 예시를 다시 쓴다. 사용자 설정은 자동 변경하지 않는다. |
+| SQLite, 로그, 환경변수, 인증 정보 | 다른 PC로 복사하지 않는다. DB는 서버를 처음 실행할 때 새로 생성된다. 기존 세션 이전은 별도 작업이다. 실제 계정은 각 CLI에서 로그인한다. |
+
+### 후속 개발
+
+`git pull --ff-only` 뒤 또는 폴더를 옮긴 뒤 `node scripts/setup.mjs`를 다시 실행한다. 아래 명령은 npm 또는 pnpm으로 실행할 수 있다. 패키지 버전 변경에는 지정된 pnpm을 사용하고 `pnpm-lock.yaml`도 함께 커밋한다.
+
+```sh
+npm run dev     # TypeScript 변경 감지 및 자동 빌드
+npm run check   # 타입 검사
+npm test        # 빌드와 전체 테스트
+npm run demo    # 빌드와 오프라인 시연
+```
+
+실행 중인 MCP 서버에는 재빌드 후 다시 연결한다. 자동 생성한 예시 파일은 다음 설치 시 다시 쓰므로 필요한 설정은 별도 프로필에 반영한다.
+
+## 데모 시나리오
+
+Git Worktree 두 개와 MCP 서버 두 개를 임시로 생성하고 종료 시 시험 폴더를 정리한다.
 
 1. A가 재고 차감 계획을 제출한다. B에게는 공통 목표와 제출 상태만 보인다.
 2. B가 독립 계획을 제출하면 두 초안이 공개된다. B가 동일 요청 ID를 재전송할 때의 오류를 지적한다.
 3. A가 수정 명세를 제출한다. B의 해결 확인 전 확정 시도와 A의 자기 승인은 거부된다.
 4. B가 재접속해 검토를 마치면 A가 명세 v1을 확정하고 Review 결과를 보고한다.
-
-새 설치에는 Node.js 24.11 이상, pnpm 11, Git이 필요하다. 프로젝트 루트에서 다음을 실행한다.
-
-```powershell
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm run check
-pnpm test
-pnpm run demo
-```
-
-`pnpm test`는 먼저 TypeScript를 빌드한다. 소스 수정 후 데모 실행 없이 서버만 다시 빌드하려면 `pnpm run build`를 사용한다.
 
 ## 연결 확인
 
@@ -31,14 +53,22 @@ pnpm run demo
 | `pnpm run probe:cerium <소스경로>` | 공식 Cerium 0.25.0의 오케스트레이터와 테스트용 제공자로 승인 대기, 중단, 후속 호출을 재현한다. 해당 버전의 MCP 설정 변환 결과로 위 CLI 연결 시험도 수행한다. |
 | `pnpm run config inventory` | 현재 경로에 맞춘 두 제공자용 MCP 등록 예시를 출력한다. 사용자 설정 파일에 쓰지 않는다. |
 
-검증 환경은 Windows, Node.js 24.24.0, pnpm 11.25.0, Codex CLI 0.180.0, Claude Code 2.1.358, Cerium 0.25.0이다. 14개 자동 테스트가 통과했고 두 CLI가 각각 도구 15개를 인식했다. 실제 Cerium 데스크톱에서 로그인한 두 모델이 자율적으로 토론하는 시험은 남아 있다.
+검증 환경은 Windows, Node.js 24.24.0, pnpm 11.25.0, Codex CLI 0.180.0, Claude Code 2.1.358, Cerium 0.25.0이다. 두 CLI가 각각 도구 15개를 인식했다.
 
-Cerium 소스 시험만 별도 체크아웃이 필요하다. 이 PC에서는 설치된 Cerium의 라이브러리를 읽는다. 다른 설치 경로를 사용할 경우 두 번째 인자에 `resources/app`의 절대 경로를 지정한다. 프로젝트 실행 자체에는 Cerium 소스가 필요 없다.
+### Cerium 연동 개발자용 선택 설치
 
-```powershell
-git clone --depth 1 --branch v0.25.0 https://github.com/CeriumHQ/cerium.git ../cerium-0.25.0
-pnpm run probe:cerium ../cerium-0.25.0
+일반 개발에는 Cerium이 필요 없다. 아래 시험에는 Cerium 0.25.0의 라이브러리와 Codex·Claude Code CLI가 필요하다. Windows 기본 설치 경로 외에는 환경변수 `PEERFLOW_CERIUM_APP`에 Cerium의 `resources/app` 절대 경로를 지정한다.
+
+```sh
+node scripts/setup.mjs --cerium        # 지정된 공식 소스를 .peerflow/에 내려받고 커밋 확인
+node scripts/cerium-probe.mjs          # 모의 제공자와 실제 CLI 연결 확인
+node scripts/cerium-live.mjs           # 실험 환경 점검만 실행
+node scripts/cerium-live.mjs --models  # 계정에 제공되는 모델 확인
 ```
+
+**실제 협업 실험은 계정 사용량을 소모한다.** 두 CLI에 로그인한 뒤 `node scripts/cerium-live.mjs --run`을 명시적으로 실행한다. 모델은 `PEERFLOW_CODEX_MODEL`, `PEERFLOW_CLAUDE_MODEL`로 바꿀 수 있다. 실행 기록과 평문 DB는 `.peerflow/runs/`에 남는다. 개인 정보나 실제 업무 데이터를 시험에 입력하지 않는다.
+
+이 실험은 Cerium의 오케스트레이터와 두 모델 어댑터를 화면 없이 실행한다. 읽기 전용 채팅 세션에 PeerFlow만 별도로 주입하고 기존 외부 MCP 설정을 불러오지 않는다. 두 에이전트가 독립적인 제안을 제출한 뒤 중대 결함이 관찰되지 않으면 시험용 명세 1판에만 결함을 넣어 동료가 발견하는지 확인한다. 실행 후 `summary.json`, `events.json`과 명세를 함께 확인한다. 검토 완료 상태만으로 결함 발견을 판정하지 않는다.
 
 시험 기준 소스는 [Cerium v0.25.0의 세션 구성](https://github.com/CeriumHQ/cerium/blob/1d86e2fd89436819fc0038fae7514350da2af9a7/packages/orchestrator/src/agentSessions.ts#L217-L221), [Codex 설정 변환](https://github.com/CeriumHQ/cerium/blob/1d86e2fd89436819fc0038fae7514350da2af9a7/packages/adapters/codex/src/config.ts#L185-L212), [Claude 설정 변환](https://github.com/CeriumHQ/cerium/blob/1d86e2fd89436819fc0038fae7514350da2af9a7/packages/adapters/claude/src/session.ts#L90-L94)이다.
 
@@ -57,7 +87,7 @@ pnpm run probe:cerium ../cerium-0.25.0
 
 - `convene`의 발신자가 발의자다. `join_session`으로 초대된 상대가 참여한다. 모든 변경 요청에는 같은 세션과 참여자 안에서 고유한 `requestId`를 사용한다. 재전송에는 같은 ID와 같은 입력을 사용한다.
 - `propose`는 1인 1회다. 두 명이 제출하거나 기한이 지나면 다음 접근 시 공개된다. 미제출을 승인으로 간주하지 않는다. `get_session`과 `get_changes`는 상태와 이벤트만 전달한다.
-- `challenge` → `revise` → `resolve_challenge` → `approve` → `commit_spec` → `finalize`로 검토한다. 중대 이견이 없으면 반박·해결 단계를 생략할 수 있다. `get_context`의 `specVersion`으로 이전 명세를 읽는다. 새 버전 발행 시 전체 명세를 재검토한다.
+- `challenge` → `revise` → `resolve_challenge` → `approve` → `commit_spec` → `finalize`로 검토한다. 중대 이견이 없으면 반박·해결 단계를 생략할 수 있다. `get_context`의 `specVersion`으로 이전 명세를 읽는다. 새 버전 발행 시 전체 명세를 재검토한다. 이전 버전에서 해결한 쟁점도 제기자가 현재 버전에서 다시 확인해야 최종 미해결 목록에서 빠진다.
 - `get_budget`은 명세 버전 수와 `reserve_call`로 예약한 호출 수를 센다. 기본값은 2회와 8회다. Cerium이 PeerFlow를 통하지 않고 실행한 호출이나 실제 토큰 사용량은 통제하지 않는다.
 - `report_blocker`는 현재 세션을 차단한다. 자동 재개와 권한 승계는 아직 지원하지 않는다. SQLite 재연결 시 기존 명세, 검토 이력, 미완료 상태를 다시 읽을 수 있다.
 - 서버 인자에 고정한 참여자 ID는 같은 PC에서 프로세스를 직접 실행하거나 DB를 읽을 수 있는 사용자를 격리하지 않는다. 초안 비공개는 PeerFlow 도구 응답 범위에서 보장한다. 초안은 로컬 SQLite에 평문으로 보존된다. 알려진 일부 인증값 형식만 차단하므로 비밀정보는 입력하지 않는다.

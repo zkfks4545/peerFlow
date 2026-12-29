@@ -9,13 +9,16 @@
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
+    "setup": "node scripts/setup.mjs",
     "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
     "check": "tsc --noEmit",
     "start": "node dist/mcp/server.js",
     "config": "node scripts/config.mjs",
-    "test": "pnpm run build && vitest run",
-    "demo": "pnpm run build && node scripts/demo.mjs",
+    "test": "tsc -p tsconfig.build.json && vitest run --dir tests",
+    "demo": "tsc -p tsconfig.build.json && node scripts/demo.mjs",
     "probe:cerium": "node scripts/cerium-probe.mjs",
+    "review:cerium": "node scripts/cerium-live.mjs",
     "probe:clients": "node scripts/probe-clients.mjs"
   },
   "dependencies": {

@@ -1,6 +1,7 @@
 // Exercise installed CLI transports only. No user prompt, model turn or real account settings.
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -55,7 +56,7 @@ function channel(command, args, claude = false) {
     },
     async close() {
       if (child.exitCode !== null || !child.pid) return;
-      const done = once(child, "exit");
+      const done = once(child, "close");
       child.stdin.end();
       const timer = setTimeout(() => child.kill(), 3000);
       await done;
@@ -135,7 +136,8 @@ export async function runProbes(threadConfig = {}, strictDefault = true, strictO
     await claudeProbe(strictDefault);
     await claudeProbe(strictOptIn);
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    // On Windows descendants can release SQLite and CLI log handles after their parent exits.
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 180 });
   }
 }
 

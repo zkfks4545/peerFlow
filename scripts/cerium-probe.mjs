@@ -1,44 +1,13 @@
 // Runs the public Cerium 0.25.0 orchestration code with its scripted harnesses.
 // No provider API, auth store or desktop settings. Use a trusted, clean source checkout.
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { registerHooks } from "node:module";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { ReviewStore } from "../dist/storage/sqlite.js";
+import { loadCerium } from "./cerium-source.mjs";
 
-const dir = resolve(process.argv[2] ?? "../cerium-0.25.0");
-const revision = "1d86e2fd89436819fc0038fae7514350da2af9a7";
-const git = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
-assert.equal(git("rev-parse", "HEAD"), revision, "Expected Cerium v0.25.0");
-assert.equal(git("status", "--porcelain", "--untracked-files=no"), "", "Use a clean Cerium checkout");
-const app = process.argv[3] ?? join(process.env.LOCALAPPDATA ?? "", "Programs", "Cerium", "resources", "app");
-const deps = existsSync(join(dir, "node_modules", "effect")) ? dir : app;
-const base = pathToFileURL(join(deps, "package.json")).href;
-const source = path => pathToFileURL(join(dir, "packages", path)).href;
-
-// Load workspace TypeScript files directly. External libraries come from the checkout or the matching desktop app.
-registerHooks({
-  resolve(specifier, context, next) {
-    // The desktop app omits the optional Redis driver. The upstream test fixture only needs NodeServices.
-    if (specifier === "@effect/platform-node" && context.parentURL === source("orchestrator/test/fakes.ts")) {
-      const service = next("@effect/platform-node/NodeServices", { ...context, parentURL: base }).url;
-      const code = "export * as NodeServices from " + JSON.stringify(service);
-      return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(code) };
-    }
-    if (specifier.startsWith("@cerium/")) {
-      const [, pkg, file = "index"] = specifier.split("/");
-      return { shortCircuit: true, url: source(pkg + "/src/" + file + ".ts") };
-    }
-    if (!/^(?:[a-z]+:|\.|\/)/i.test(specifier) &&
-        (context.parentURL === import.meta.url || context.parentURL?.startsWith(source("")))) {
-      return next(specifier, { ...context, parentURL: base });
-    }
-    return next(specifier, context);
-  },
-});
+const { source } = loadCerium(import.meta.url, process.argv[2], process.argv[3]);
 const { Effect, Layer } = await import("effect");
 const { Orchestrator, Checkpoints } = await import("@cerium/orchestrator");
 const { threadConfig } = await import(source("adapters/codex/src/config.ts"));
