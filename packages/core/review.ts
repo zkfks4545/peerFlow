@@ -1,7 +1,11 @@
+import { runtime, recover, type Runtime } from "../runtime/recovery.js";
+import { startBuild, validatePlan, updateBuild, type Build } from "./build.js";
+import type { TaskPlan } from "./protocol.js";
 import { type Command, check, Rejected } from "./protocol.js";
 
 interface Plan { author: string; plan: string; verification: string }
 interface Spec {
+  tasks?: TaskPlan[];
   version: number; author: string; specification: string; rationale: string;
   approval?: { reviewer: string; evidence: string };
 }
@@ -9,8 +13,16 @@ interface Challenge {
   id: number; by: string; version: number; severity: string; issue: string; evidence: string;
   resolution?: { version: number; evidence: string };
 }
-type Phase = "ANALYZING" | "DELIBERATING" | "SPECIFYING" | "FINALIZING" | "COMPLETED" | "BLOCKED";
+type Phase = "CANCELLED" | "PAUSED" | "IMPLEMENTING" | "VERIFYING" | "ANALYZING" | "DELIBERATING" | "SPECIFYING" | "FINALIZING" | "COMPLETED" | "BLOCKED";
 export interface Session {
+  runtime?: Runtime;
+  mode?: "Review" | "Build";
+  build?: Build;
+  workspaceId?: string;
+  integration?: { rootId: string; initial: Record<string,string> };
+  expiresAt?: number;
+  maxRetries?: number;
+  committed?: number;
   sessionId: string;
   initiator: string;
   invited: string;
@@ -26,6 +38,7 @@ export interface Session {
   maxRounds: number;
   maxCalls: number;
   calls: number;
+  spent?: string[];
   events: { sequence: number; at: number; actor: string | null; type: string; version: number }[];
 }
 
@@ -37,9 +50,16 @@ export function openReview(actor: string, cmd: Command, now: number): Session {
   check(cmd.name === "convene", "SESSION_NOT_FOUND");
   const { sessionId, peer, goal, constraints, acceptance, analysisSeconds, maxRounds, maxCalls } = cmd.input;
   check(actor !== peer, "DISTINCT_PEER_REQUIRED");
-  const s: Session = { sessionId, initiator: actor, invited: peer, joined: [actor], context: { goal, constraints, acceptance },
+  const s: Session = { sessionId, mode: cmd.input.mode, initiator: actor, invited: peer, joined: [actor], context: { goal, constraints, acceptance },
     phase: "ANALYZING", deadline: now + analysisSeconds * 1000, plans: [], specs: [], challenges: [],
     maxRounds, maxCalls, calls: 0, events: [] };
+  if (cmd.input.timeLimitSeconds) s.expiresAt = now + cmd.input.timeLimitSeconds * 1000;
+  s.maxRetries = cmd.input.maxRetries ?? 3;
+  const r = runtime(s,now);
+  check(!cmd.input.successor || cmd.input.successor===peer,"INVALID_SUCCESSOR");
+  r.successor = cmd.input.successor;
+  r.leaseMs = (cmd.input.leaseSeconds ?? 300)*1000;
+  r.members[0]!.until = now+r.leaseMs;
   event(s, now, actor, "convene");
   return s;
 }
@@ -54,14 +74,14 @@ function releaseIfReady(s: Session, now: number) {
 }
 
 function budget(s: Session) {
-  return { roundsUsed: s.specs.length, maxRounds: s.maxRounds, callsReserved: s.calls, maxCalls: s.maxCalls };
+  return { expiresAt: s.expiresAt, maxRetries: s.maxRetries, roundsUsed: s.specs.length, maxRounds: s.maxRounds, callsReserved: s.calls, callsDispatched: s.spent?.length ?? 0, maxCalls: s.maxCalls };
 }
 
 function status(s: Session, actor: string) {
-  return { sessionId: s.sessionId, mode: "Review", actor, initiator: s.initiator, invited: s.invited,
+  return { sessionId: s.sessionId, mode: s.mode ?? "Review", actor, initiator: s.initiator, invited: s.invited,
     joined: s.joined, phase: s.phase, deadline: s.deadline, submitted: s.plans.map(p => p.author),
     releasedAt: s.releasedAt, version: s.specs.length, sequence: s.events.length,
-    blockedBy: s.blocker?.by };
+    lead: s.runtime?.lead ?? s.initiator, epoch: s.runtime?.epoch ?? 1, blockedBy: s.blocker?.by };
 }
 
 function openIssues(s: Session) {
@@ -72,12 +92,17 @@ function verifiedVersion(s: Session, version: number) {
   const spec = s.specs.at(-1);
   check(spec?.version === version, "STALE_VERSION");
   check(!openIssues(s).some(c => ["Critical", "Major"].includes(c.severity)), "BLOCKING_CHALLENGE");
+  check(openIssues(s).length === 0, "RECHECK_REQUIRED");
   return spec;
 }
 
+function publicTasks(s: Session) {
+  return s.build?.tasks.map(({baseline,submittedFiles,...task})=>task) ?? [];
+}
+
 function report(s: Session) {
-  return { mode: "Review", sessionId: s.sessionId, phase: s.phase, context: s.context, specification: s.specs.at(-1),
-    unresolved: openIssues(s), budget: budget(s) };
+  return { mode: s.mode ?? "Review", sessionId: s.sessionId, phase: s.phase, context: s.context, specification: s.specs.at(-1),
+    build: s.build && { tasks: publicTasks(s), changes: s.build.history.map(({version,reason,affected})=>({version,reason,affected})) }, blocker: s.blocker, unresolved: openIssues(s), budget: budget(s) };
 }
 
 export function apply(s: Session, actor: string, cmd: Command, now: number): object {
@@ -87,8 +112,16 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
   releaseIfReady(s, now);
 
   switch (cmd.name) {
+    case "list_tasks": return { version: s.committed, tasks: publicTasks(s), phase: s.phase };
     case "get_session": return status(s, actor);
     case "get_budget": return budget(s);
+    case "get_committed_spec": {
+      const version = s.committed ?? (["COMPLETED","FINALIZING"].includes(s.phase) ? s.specs.length : 0);
+      check(version > 0 && version === cmd.input.version, "NOT_COMMITTED_VERSION");
+      const spec = s.specs[version - 1]!;
+      const plan = spec.tasks?.map(t => "- " + t.id + " · " + t.description + " (" + t.paths.join(", ") + ")").join("\n");
+      return { version, markdown: "# " + s.context.goal + " · v" + version + "\n\n" + spec.specification + "\n" + (plan ? "\n## Tasks\n\n" + plan + "\n" : "") };
+    }
     case "get_changes": {
       const { after } = cmd.input;
       const events = s.events.filter(e => e.sequence > after).slice(0, 100);
@@ -101,19 +134,44 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
       const requested = cmd.input.specVersion;
       const specification = requested === undefined ? s.specs.at(-1) : s.specs[requested - 1];
       check(requested === undefined || specification, "UNKNOWN_VERSION");
-      return { ...common, proposals: s.plans, challenges: s.challenges, specification,
-        blocker: s.blocker, ...(s.phase === "COMPLETED" && { report: report(s) }) };
+      const pending = openIssues(s);
+      return { ...common,
+        runtime: s.runtime, budget: budget(s),
+        pendingChallengeIds: pending.map(c => c.id),
+        myPendingChallengeIds: pending.filter(c => c.by === actor).map(c => c.id),
+        proposals: s.plans, challenges: s.challenges, specification,
+        blocker: s.blocker, ...(["BLOCKED","COMPLETED"].includes(s.phase) && { report: report(s) }) };
     }
     case "convene": throw new Rejected("SESSION_EXISTS");
   }
 
-  check(s.phase !== "COMPLETED" && s.phase !== "BLOCKED", "SESSION_CLOSED");
-  const lead = actor === s.initiator;
+  check(!["COMPLETED","BLOCKED","CANCELLED"].includes(s.phase), "SESSION_CLOSED");
+  const r = runtime(s,now);
+  const lead = actor === r.lead;
+  if (["heartbeat","checkpoint","pause_session","resume_session","cancel_session","transfer_lead","recover_task"].includes(cmd.name)) {
+    recover(s,actor,cmd,now);
+    event(s,now,actor,cmd.name);
+    return status(s,actor);
+  }
+  check(s.phase !== "PAUSED","SESSION_PAUSED");
+  if (s.expiresAt && now >= s.expiresAt) {
+    check(["report_blocker","finalize"].includes(cmd.name), "TIME_LIMIT");
+  }
+  const member = r.members.find(m=>m.actor===actor);
+  if (member) {
+    check(member.until > now,"HEARTBEAT_REQUIRED");
+    member.until = now+r.leaseMs;
+  }
   const current = s.specs.at(-1);
   switch (cmd.name) {
+    case "claim_task": case "reserve_scope": case "release_task": case "submit_result":
+    case "submit_evidence": case "review_result": case "request_reopen":
+      updateBuild(s, actor, cmd);
+      break;
     case "join_session":
       check(!joined && actor === s.invited, "ALREADY_JOINED");
       s.joined.push(actor);
+      r.members.push({actor,until:now+r.leaseMs});
       break;
     case "reserve_call":
       check(lead, "INITIATOR_ONLY");
@@ -141,7 +199,10 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
       const { baseVersion, specification, rationale } = cmd.input;
       check(baseVersion === s.specs.length, "STALE_VERSION");
       check(s.specs.length < s.maxRounds, "ROUND_LIMIT");
-      s.specs.push({ version: baseVersion + 1, author: actor, specification, rationale });
+      const { tasks } = cmd.input;
+      check(Boolean(tasks) === (s.mode === "Build"), "BUILD_PLAN_REQUIRED");
+      if (tasks) validatePlan(tasks);
+      s.specs.push({ tasks, version: baseVersion + 1, author: actor, specification, rationale });
       s.phase = "SPECIFYING";
       break;
     }
@@ -165,9 +226,12 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
     }
     case "commit_spec": {
       check(s.phase === "SPECIFYING", "NOT_REVIEWABLE");
+      check(r.epoch === 1 || lead,"STALE_LEAD");
       const spec = verifiedVersion(s, cmd.input.version);
       check(spec.approval && spec.approval.reviewer !== spec.author, "APPROVAL_REQUIRED");
-      s.phase = "FINALIZING";
+      s.committed = spec.version;
+      if (spec.tasks) startBuild(s, spec.tasks);
+      else s.phase = "FINALIZING";
       break;
     }
     case "report_blocker":
@@ -184,7 +248,7 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
 
   event(s, now, actor, cmd.name);
   releaseIfReady(s, now);
-  if (cmd.name === "finalize") return report(s);
+  if (cmd.name === "finalize" || (cmd.name === "report_blocker" && s.releasedAt !== undefined)) return report(s);
   return { ...status(s, actor), ...(cmd.name === "challenge" && { challengeId: s.challenges.length }),
     ...(cmd.name === "reserve_call" && { budget: budget(s) }) };
 }

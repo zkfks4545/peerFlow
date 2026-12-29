@@ -1,6 +1,6 @@
-# PeerFlow 0.1 · 2인 Review 프로토타입
+# PeerFlow 0.1 · 2인 Review와 Build
 
-두 참여자가 같은 목표로 독립 제안을 작성하고, 반박과 수정 근거를 주고받은 뒤 명세 한 버전을 확정하는 로컬 MCP 서버다. [프로젝트 요구사항](project.md)과 [개발 계획](DEVELOPMENT_PLAN.md)의 M0 연동 시험, M1 협업 지침, M2~M3의 Review 기능 일부를 구현했다.
+두 참여자가 독립 제안과 반박을 거쳐 명세를 확정하고 구현 결과를 교차 검토하는 로컬 MCP 서버다. [프로젝트 요구사항](project.md) · [개발 계획](DEVELOPMENT_PLAN.md)
 
 ## 새 PC에서 시작하기
 
@@ -68,7 +68,7 @@ node scripts/cerium-live.mjs --models  # 계정에 제공되는 모델 확인
 
 **실제 협업 실험은 계정 사용량을 소모한다.** 두 CLI에 로그인한 뒤 `node scripts/cerium-live.mjs --run`을 명시적으로 실행한다. 모델은 `PEERFLOW_CODEX_MODEL`, `PEERFLOW_CLAUDE_MODEL`로 바꿀 수 있다. 실행 기록과 평문 DB는 `.peerflow/runs/`에 남는다. 개인 정보나 실제 업무 데이터를 시험에 입력하지 않는다.
 
-이 실험은 Cerium의 오케스트레이터와 두 모델 어댑터를 화면 없이 실행한다. 읽기 전용 채팅 세션에 PeerFlow만 별도로 주입하고 기존 외부 MCP 설정을 불러오지 않는다. 두 에이전트가 독립적인 제안을 제출한 뒤 중대 결함이 관찰되지 않으면 시험용 명세 1판에만 결함을 넣어 동료가 발견하는지 확인한다. 실행 후 `summary.json`, `events.json`과 명세를 함께 확인한다. 검토 완료 상태만으로 결함 발견을 판정하지 않는다.
+이 실험은 Cerium의 오케스트레이터와 두 모델 어댑터를 화면 없이 실행한다. 읽기 전용 채팅 세션에 PeerFlow만 별도로 주입하고 기존 외부 MCP 설정을 불러오지 않는다. 두 에이전트가 독립적인 제안을 제출한 뒤 초안 이견 유무와 관계없이 시험용 명세 1판에만 결함을 넣어 동료가 발견하는지 확인한다. 실행 후 `summary.json`, `events.json`과 명세를 함께 확인한다. 검토 완료 상태만으로 결함 발견을 판정하지 않는다.
 
 시험 기준 소스는 [Cerium v0.25.0의 세션 구성](https://github.com/CeriumHQ/cerium/blob/1d86e2fd89436819fc0038fae7514350da2af9a7/packages/orchestrator/src/agentSessions.ts#L217-L221), [Codex 설정 변환](https://github.com/CeriumHQ/cerium/blob/1d86e2fd89436819fc0038fae7514350da2af9a7/packages/adapters/codex/src/config.ts#L185-L212), [Claude 설정 변환](https://github.com/CeriumHQ/cerium/blob/1d86e2fd89436819fc0038fae7514350da2af9a7/packages/adapters/claude/src/session.ts#L90-L94)이다.
 
@@ -87,8 +87,17 @@ node scripts/cerium-live.mjs --models  # 계정에 제공되는 모델 확인
 
 - `convene`의 발신자가 발의자다. `join_session`으로 초대된 상대가 참여한다. 모든 변경 요청에는 같은 세션과 참여자 안에서 고유한 `requestId`를 사용한다. 재전송에는 같은 ID와 같은 입력을 사용한다.
 - `propose`는 1인 1회다. 두 명이 제출하거나 기한이 지나면 다음 접근 시 공개된다. 미제출을 승인으로 간주하지 않는다. `get_session`과 `get_changes`는 상태와 이벤트만 전달한다.
-- `challenge` → `revise` → `resolve_challenge` → `approve` → `commit_spec` → `finalize`로 검토한다. 중대 이견이 없으면 반박·해결 단계를 생략할 수 있다. `get_context`의 `specVersion`으로 이전 명세를 읽는다. 새 버전 발행 시 전체 명세를 재검토한다. 이전 버전에서 해결한 쟁점도 제기자가 현재 버전에서 다시 확인해야 최종 미해결 목록에서 빠진다.
+- `challenge` → `revise` → `resolve_challenge` → `approve` → `commit_spec` → `finalize`로 검토한다. 이견이 없으면 반박·해결 단계를 생략할 수 있다. `get_context`의 `specVersion`으로 이전 명세를 읽는다. 새 버전 발행 시 전체 명세를 재검토한다. 각 제기자는 myPendingChallengeIds에 있는 모든 등급의 쟁점을 재검토하고 수정이 확인된 각 ID에 현재 버전으로 resolve_challenge를 호출한다. pendingChallengeIds가 비어야 승인과 확정이 가능하다.
 - `get_budget`은 명세 버전 수와 `reserve_call`로 예약한 호출 수를 센다. 기본값은 2회와 8회다. Cerium이 PeerFlow를 통하지 않고 실행한 호출이나 실제 토큰 사용량은 통제하지 않는다.
-- `report_blocker`는 현재 세션을 차단한다. 자동 재개와 권한 승계는 아직 지원하지 않는다. SQLite 재연결 시 기존 명세, 검토 이력, 미완료 상태를 다시 읽을 수 있다.
+- `report_blocker`는 현재 세션을 차단한다. 복구 가능한 중단에는 pause_session을 쓴다. SQLite 재연결 시 기존 명세, 검토 이력, 미완료 상태를 다시 읽을 수 있다.
 - 서버 인자에 고정한 참여자 ID는 같은 PC에서 프로세스를 직접 실행하거나 DB를 읽을 수 있는 사용자를 격리하지 않는다. 초안 비공개는 PeerFlow 도구 응답 범위에서 보장한다. 초안은 로컬 SQLite에 평문으로 보존된다. 알려진 일부 인증값 형식만 차단하므로 비밀정보는 입력하지 않는다.
-- `COMPLETED`는 Review 완료를 뜻한다. Build의 실제 코드 작성·작업 예약·검증, 명세 파일 자동 반영, 장애 시 작업 재배정은 이후 개발 범위다.
+## Build와 복구
+
+- convene에서 mode를 Build로 지정한다. revise의 tasks 배열에 id, description, paths(상대 파일명), dependsOn을 의존 순서대로 넣는다. commit_spec으로 작업을 생성한다. list_tasks → claim_task → reserve_scope → submit_result → 다른 참여자의 submit_evidence와 review_result → finalize 순으로 진행한다. 반려 시 수정하고 새 revision을 검증한다.
+- 실제 파일 비교는 양쪽 MCP 서버에 같은 --root <Git 루트 절대 경로>를 전달한다. 별도 DB를 쓰고 다른 수정이 없는 전용 작업 폴더에서 진행한다. 예약 전후에 추적 파일과 무시되지 않은 새 파일의 내용을 비교한다. 동시 편집으로 다른 변경이 섞이면 제출이 거절될 수 있다. --root 생략 시 신고된 경로와 제출 자료로 검토한다.
+- 같은 저장소의 여러 Worktree를 사용하면 모든 서버에 --worktrees와 각자의 --root를 지정한다. 세션을 생성한 통합 루트에서 최종 확정한다. 검토자는 제출자의 Worktree에 자신의 ID로 연결해 파일을 확인한다. 승인된 변경을 통합 루트에 병합하고 테스트한 뒤 finalize한다. 충돌, 누락된 변경 및 승인 후 수정은 거절된다. 전용 작업 폴더와 별도 DB를 사용한다.
+- node scripts/m7-recovery.mjs는 전용 Cerium 자식 프로세스를 강제 종료하고 승계를 검사한다. node scripts/m7-worktrees.mjs는 격리된 Git 저장소에서 동시 구현과 충돌을 검사한다. 두 명령 모두 빌드 후 사용하며 모델 호출 없이 실행한다.
+- request_reopen에 변경된 작업 ID 전체와 사유를 제공한다. 영향받은 작업과 의존 작업은 재검증한다. 확정 명세는 node scripts/export.mjs <DB> <actor> <session> <version> [대상 파일] [기존 SHA256]으로 내보낸다. 기본 경로는 실행 위치의 docs/PROJECT_SPEC.md다. 기존 파일을 교체하려면 검토한 파일의 SHA256을 지정한다.
+- timeLimitSeconds를 지정하면 마감 후 결과 보고와 최종 종료를 허용하고 추가 작업을 제한한다. maxRetries는 작업별 반려 후 재제출 한도이며 기본 3회다. get_budget에서 세션 마감과 호출 사용량을 조회한다.
+- convene에서 successor에 사전 승인된 상대 ID를 지정할 수 있다. 기본 임대는 300초다. heartbeat로 갱신하고 checkpoint에 진행 상황을 저장한다. 중단 시 get_context의 runtime과 예산, list_tasks, 실제 프로세스 종료, Git 변경을 대조한다. 종료 여부가 불확실하면 pause_session을 사용한다. 만료 후 승계 후보가 transfer_lead로 현재 epoch와 종료 증거를 제출한다. 운영자가 recover_task로 중단된 담당자의 예약을 인수한다. PAUSED는 운영자가 heartbeat 후 resume_session으로 재개한다. 종료 여부는 호출자가 확인한다.
+- 실제 모델 비교는 node scripts/compare.mjs <새 실험명> <1~3 중 한 회차>로 진행한다. 회차별로 단독, 계층형, Build가 각각 한 번 실행되며 계정 사용량을 소비한다. Build는 제출된 소스를 정적으로 교차 검토한 뒤 실행 폴더에 inventory.mjs를 저장한다. 코드를 직접 확인한 뒤 node scripts/inventory-check.mjs <파일 경로>로 검증한다. 일반 Cerium 프로필의 임의 호출에는 비교 도구의 한도가 적용되지 않는다.

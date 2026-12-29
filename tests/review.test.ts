@@ -99,10 +99,17 @@ describe("Review protocol", () => {
     expect(() => revise(1)).toThrow("SESSION_CLOSED");
   });
 
-  it("retains nonblocking review notes in the final report", () => {
-    discuss(); challenge(0, "Minor"); revise(); write("B", "approve", version1);
-    write("A", "commit_spec", { version: 1 });
-    expect(write("A", "finalize", { version: 1 })).toMatchObject({ unresolved: [{ severity: "Minor" }] });
+  it("requires fresh checks of all prior notes before approval and commit", () => {
+    discuss(); challenge(0, "Minor"); revise();
+    write("B", "resolve_challenge", { challengeId: 1, ...version1 });
+    revise(1);
+    const v2 = { version: 2, evidence: "verified again", requestId: "approve2" };
+    expect(() => write("B", "approve", v2)).toThrow("RECHECK_REQUIRED");
+    expect(() => write("A", "commit_spec", { version: 2 })).toThrow("RECHECK_REQUIRED");
+    write("B", "resolve_challenge", { ...v2, requestId: "check2", challengeId: 1 });
+    write("B", "approve", v2);
+    write("A", "commit_spec", { version: 2 });
+    expect(write("A", "finalize", { version: 2 })).toMatchObject({ unresolved: [] });
   });
 
   it("preserves history, invalidates old approvals and caps rounds", () => {

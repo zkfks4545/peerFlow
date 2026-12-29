@@ -4,11 +4,11 @@ import { resolve } from "node:path";
 import type { ToolName } from "../core/protocol.js";
 
 // Scripted peer: each connection has a distinct working directory and a real stdio server.
-export async function connectMock(actor: string, db: string, cwd: string) {
+export async function connectMock(actor: string, db: string, cwd: string, worktrees = false) {
   const client = new Client({ name: "peerflow-fixture-" + actor, version: "0.1.0" });
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [resolve("dist/mcp/server.js"), "--db", db, "--actor", actor],
+    args: [resolve("dist/mcp/server.js"), "--db", db, "--actor", actor, ...(worktrees ? ["--root",cwd,"--worktrees"] : [])],
     cwd, stderr: "inherit",
   });
   await client.connect(transport);

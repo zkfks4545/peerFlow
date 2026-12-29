@@ -7,10 +7,81 @@ const read = { sessionId: identifier };
 const write = { ...read, requestId: identifier.describe("Unique per actor and session. Reuse only for an identical retry.") };
 const version = z.int().positive();
 
+const task = { ...write, version, taskId: identifier };
+const path = z.string().min(1).max(512).refine(p => !/[\\:*?"<>|\x00-\x1f]/.test(p) &&
+  p.split("/").every(part => part && !/[. ]$/.test(part) && part.toLowerCase() !== ".git"));
+const paths = z.array(path).min(1).max(100);
+const taskPlan = z.strictObject({ id: identifier, description: text, paths, dependsOn: z.array(identifier).default([]) });
+export type TaskPlan = z.output<typeof taskPlan>;
 export const tools = {
+  heartbeat: {
+    description: "Renew a participant lease.",
+    schema: z.strictObject({ ...write }),
+  },
+  checkpoint: {
+    description: "Save progress without draft content.",
+    schema: z.strictObject({ ...write, note: text }),
+  },
+  pause_session: {
+    description: "Pause for recovery.",
+    schema: z.strictObject({ ...write, reason: text }),
+  },
+  resume_session: {
+    description: "Resume after verifying host and workspace.",
+    schema: z.strictObject({ ...write, epoch: version, evidence: text }),
+  },
+  transfer_lead: {
+    description: "Request preauthorized succession after host verification.",
+    schema: z.strictObject({ ...write, epoch: version, hostStopped: z.boolean(), evidence: text }),
+  },
+  recover_task: {
+    description: "Recover one abandoned claim after checking workspace and host.",
+    schema: z.strictObject({ ...task, epoch: version, previous: identifier, hostStopped: z.boolean(), evidence: text }),
+  },
+  cancel_session: {
+    description: "Cancel this session.",
+    schema: z.strictObject({ ...write, reason: text }),
+  },
+
+  list_tasks: {
+    description: "List tasks and dependencies.",
+    schema: z.strictObject({ ...read }),
+  },
+  claim_task: {
+    description: "Claim a ready task.",
+    schema: z.strictObject({ ...task }),
+  },
+  reserve_scope: {
+    description: "Reserve all declared files before editing.",
+    schema: z.strictObject({ ...task, paths: paths }),
+  },
+  release_task: {
+    description: "Release a claim.",
+    schema: z.strictObject({ ...task }),
+  },
+  submit_result: {
+    description: "Submit changed files and result.",
+    schema: z.strictObject({ ...task, result: text, changed: paths, source: z.string().min(1).max(12000).optional() }),
+  },
+  submit_evidence: {
+    description: "Record test evidence against a submitted revision.",
+    schema: z.strictObject({ ...task, revision: version, evidence: text, passed: z.boolean() }),
+  },
+  review_result: {
+    description: "Independently accept or return a result.",
+    schema: z.strictObject({ ...task, revision: version, accept: z.boolean(), reason: text }),
+  },
+  request_reopen: {
+    description: "Reopen the specification and invalidate affected work.",
+    schema: z.strictObject({ ...write, version, affected: z.array(identifier).min(1), reason: text }),
+  },
+
   convene: {
-    description: "Start a two-person Review as the requesting agent. Share only the user's original goal, limits and acceptance criteria.",
-    schema: z.strictObject({ ...write, peer: identifier, goal: text, constraints: text, acceptance: text,
+    description: "Start a two-person Review or Build as the requesting agent. Share only the user's original goal, limits and acceptance criteria.",
+    schema: z.strictObject({ ...write, peer: identifier,
+      timeLimitSeconds: z.int().min(1).max(604800).optional(),
+      maxRetries: z.int().min(0).max(100).optional(),
+      successor: identifier.optional(), leaseSeconds: z.int().min(1).max(86400).optional(), mode: z.enum(["Review","Build"]).optional(), goal: text, constraints: text, acceptance: text,
       analysisSeconds: z.int().min(1).max(86400).default(600),
       maxRounds: z.int().min(1).max(10).default(2),
       maxCalls: z.int().min(1).max(100).default(8) }),
@@ -37,8 +108,8 @@ export const tools = {
       issue: text, evidence: text }),
   },
   revise: {
-    description: "Draft the next spec from both perspectives. Supply the current version, starting at 0. A new version needs new approval.",
-    schema: z.strictObject({ ...write, baseVersion: index, specification: text, rationale: text }),
+    description: "Draft the next spec from both perspectives. For Build include tasks in dependency order with exact relative file paths. Supply the current version, starting at 0. A new version needs new approval.",
+    schema: z.strictObject({ ...write, baseVersion: index, specification: text, rationale: text, tasks: z.array(taskPlan).min(1).max(100).optional() }),
   },
   resolve_challenge: {
     description: "As the original challenger, confirm that the current spec addresses the issue.",
@@ -49,8 +120,12 @@ export const tools = {
     schema: z.strictObject({ ...write, version, evidence: text }),
   },
   commit_spec: {
-    description: "Freeze an independently approved version after all Critical/Major issues have been resolved.",
+    description: "Freeze an independently approved version after all issues have been resolved.",
     schema: z.strictObject({ ...write, version }),
+  },
+  get_committed_spec: {
+    description: "Read one frozen specification for export.",
+    schema: z.strictObject({ ...read, version }),
   },
   get_changes: {
     description: "Read the content-free event log after a sequence number. Obtain released text through get_context.",
@@ -69,7 +144,7 @@ export const tools = {
     schema: z.strictObject({ ...write, reason: text }),
   },
   finalize: {
-    description: "As initiator, close the Review and get its report. This is not a Build or a code verification.",
+    description: "Close a verified Build or approved Review and return the report.",
     schema: z.strictObject({ ...write, version }),
   },
 };
@@ -88,7 +163,9 @@ export function decode(name: string, raw: unknown): Command {
   const parsed = tools[name as ToolName].schema.safeParse(raw);
   check(parsed.success, "INVALID_INPUT");
   // A last check for obvious credentials, not a general-purpose secret detector.
-  for (const field of Object.values(parsed.data)) {
+  const fields: unknown[] = Object.values(parsed.data);
+  for (const field of fields) {
+    if (field && typeof field === "object") fields.push(...Object.values(field));
     if (typeof field === "string") {
       check(!/(?:\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}|-----BEGIN [\w ]*PRIVATE KEY-----|\bBearer\s+\S{8,}|(?:api[_-]?key|password|access[_-]?token)\s*[=:]\s*\S+)/i.test(field), "POSSIBLE_SECRET");
     }

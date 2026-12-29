@@ -7,8 +7,8 @@ import { identifier, Rejected, tools } from "../core/protocol.js";
 import { ReviewStore } from "../storage/sqlite.js";
 
 async function start() {
-  const { values: { db, actor } } = parseArgs({ options: {
-    db: { type: "string" }, actor: { type: "string" },
+  const { values: { db, actor, root, worktrees } } = parseArgs({ options: {
+    worktrees: { type: "boolean" }, root: { type: "string" }, db: { type: "string" }, actor: { type: "string" },
   } });
   if (!db || !isAbsolute(db) || !actor || !identifier.safeParse(actor).success) {
     console.error("Usage: node dist/mcp/server.js --db <absolute path to PeerFlow.sqlite> --actor <peer-id>");
@@ -16,7 +16,7 @@ async function start() {
     return;
   }
 
-  const store = new ReviewStore(db);
+  const store = new ReviewStore(db, Date.now, root, worktrees);
   const server = new McpServer({ name: "peerflow", version: "0.1.0" });
   // A small, non-interactive invitation card for MCP clients that display UI resources.
   const mimeType = "text/html;profile=mcp-app";
@@ -38,7 +38,7 @@ async function start() {
       }
     });
   for (const [name, { schema, description }] of Object.entries(tools)) {
-    const read = name.startsWith("get_");
+    const read = name.startsWith("get_") || name === "list_tasks";
     server.registerTool(name, {
       description, inputSchema: schema,
       annotations: { readOnlyHint: read, destructiveHint: false, idempotentHint: true, openWorldHint: false },
