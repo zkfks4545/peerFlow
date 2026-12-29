@@ -1,0 +1,30 @@
+{
+  "name": "peerflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local MCP service for two-peer independent planning and review",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit",
+    "start": "node dist/mcp/server.js",
+    "config": "node scripts/config.mjs",
+    "test": "pnpm run build && vitest run",
+    "demo": "pnpm run build && node scripts/demo.mjs",
+    "probe:cerium": "node scripts/cerium-probe.mjs",
+    "probe:clients": "node scripts/probe-clients.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.0.0"
+  }
+}
