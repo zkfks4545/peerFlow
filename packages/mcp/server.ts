@@ -35,12 +35,14 @@ async function start() {
   const store = new ReviewStore(db, Date.now, root, worktrees);
   const server = new McpServer({ name: "peerflow", version: "0.1.0" });
   if(auto) server.registerTool("start_peerflow",{
-    description:"Start PeerFlow with Claude in the current project. Choose Build for development or Review for design. Reuse returned sessionId.",
-    inputSchema:z.object({mode:z.enum(["Review","Build"]),goal:z.string(),constraints:z.string(),acceptance:z.string(),
+    description:"Start PeerFlow with Claude or Antigravity (agy) in the current project. Choose Build for development or Review for design. Reuse returned sessionId.",
+    inputSchema:z.object({peer:z.enum(["codex","claude","agy","antigravity"]).optional(),mode:z.enum(["Review","Build"]),goal:z.string(),constraints:z.string(),acceptance:z.string(),
       maxCalls:z.int().min(1).max(100).default(4),maxRounds:z.int().min(1).max(10).default(2)})
   },input=>{
     const sessionId="pf-"+randomUUID();
-    const result=store.run(actor,"convene",{...input,sessionId,requestId:"start",peer:actor==="codex"?"claude":"codex"});
+    const {peer, ...options}=input;
+    const partner=peer==="agy"?"antigravity":peer??(actor==="codex"?"claude":"codex");
+    const result=store.run(actor,"convene",{...options,sessionId,requestId:"start",peer:partner});
     return {content:[{type:"text",text:JSON.stringify({...result,gitChecks:!!root})}]};
   });
   // A small, non-interactive invitation card for MCP clients that display UI resources.

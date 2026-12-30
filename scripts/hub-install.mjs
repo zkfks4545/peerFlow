@@ -18,6 +18,8 @@ const codex = !fixture && process.env.CODEX_HOME || join(home,".codex");
 const claude = !fixture && process.env.CLAUDE_CONFIG_DIR || join(home,".claude");
 const config = join(codex,"config.toml");
 const json = join(!fixture && process.env.CLAUDE_CONFIG_DIR || home,".claude.json");
+const agy = join(home,".gemini","config");
+const agyFile = join(agy,"mcp_config.json");
 const manifest = join(base,"hub-install.json");
 const server = join(root,"dist","mcp","server.js");
 const sha = value => createHash("sha256").update(value).digest("hex");
@@ -101,7 +103,28 @@ async function run(){
   const newJson=JSON.stringify(obj,null,2)+"\n";
   stage(json,raw,removing && !state.hadJson && !Object.keys(obj).length ? null :
     JSON.stringify(parse(raw??"{}"))===JSON.stringify(obj) ? raw : newJson);
-  for(const folder of [codex,claude]){
+  // Upgrade two-provider manifests without claiming existing user entries.
+  const original=read(agyFile);
+  const profile=parse(original?.trim() || "{}");
+  const mcp=profile.mcpServers ?? {};
+  assert(mcp && typeof mcp==="object" && !Array.isArray(mcp),"Invalid agy MCP settings");
+  if(prior?.agy){
+    assert(prior.agy.file===agyFile,"Antigravity profile changed");
+    assert.deepEqual(mcp.peerflow,prior.agy.entry,"Managed Antigravity entry changed");
+    delete mcp.peerflow;
+  }
+  if(!removing || prior?.agy){
+    assert(!Object.hasOwn(mcp,"peerflow"),"Existing Antigravity peerflow registration");
+    const agyEntry=cmd("antigravity");
+    state.agy={file:agyFile,entry:agyEntry,hadServers:prior?.agy?.hadServers??Object.hasOwn(profile,"mcpServers"),
+      empty:prior?.agy ? prior.agy.empty : original?.trim() ? "{}\n" : original};
+    if(!removing) mcp.peerflow=agyEntry;
+    if(state.agy.hadServers || Object.keys(mcp).length) profile.mcpServers=mcp;
+    else delete profile.mcpServers;
+    const next=removing && !Object.keys(profile).length ? state.agy.empty : JSON.stringify(profile,null,2)+"\n";
+    stage(agyFile,original,next);
+  }
+  for(const folder of [codex,claude,...(removing && !prior?.agy ? [] : [agy])]){
     const file=join(folder,"skills","peerflow","SKILL.md");
     const before=read(file);
     assert(before===null || prior?.skills[file]===sha(before),"Existing or edited peerflow skill");
@@ -127,11 +150,12 @@ async function run(){
       assert(probe.status===0,"Codex could not read PeerFlow. Check config.toml.");
       const data=parse(probe.stdout);
       const installed=parse(read(json)).mcpServers?.peerflow;
-      for(const [actor,actual] of [["codex",data.transport],["claude",installed]]){
+      const registered={codex:data.transport,claude:installed,antigravity:parse(read(agyFile)).mcpServers.peerflow};
+      for(const [actor,actual] of Object.entries(registered)){
         const expected=cmd(actor);
         assert(actual?.command===expected.command && JSON.stringify(actual.args)===JSON.stringify(expected.args),"MCP registration mismatch");
       }
-      await verify(actor=>actor==="codex"?data.transport:installed,base);
+      await verify(actor=>registered[actor],base);
     }
   } catch (e) {
     for(const c of applied.reverse()){

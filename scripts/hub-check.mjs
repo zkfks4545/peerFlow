@@ -8,7 +8,7 @@ export async function verify(cmd,base){
   const temp=mkdtempSync(join(base,"check-"));
   const clients=[];
   try {
-    for(const actor of ["codex","claude"]){
+    for(const actor of ["codex","claude","antigravity"]){
       const client=new Client({name:"peerflow-install",version:"1"});
       clients.push(client);
       await client.connect(new StdioClientTransport({...cmd(actor),cwd:temp,env:{LOCALAPPDATA:temp}}));
@@ -19,7 +19,12 @@ export async function verify(cmd,base){
     assert(sessionId);
     const peer=await clients[1].callTool({name:"get_context",arguments:{sessionId}});
     assert.equal(JSON.parse(peer.content[0].text).actor,"claude");
-    console.log("PeerFlow MCP: codex + claude connected.");
+    const build=await clients[0].callTool({name:"start_peerflow",arguments:{peer:"agy",mode:"Review",goal:"test",constraints:"local",acceptance:"connect"}});
+    const id=JSON.parse(build.content[0].text).sessionId;
+    assert(id);
+    const agy=await clients[2].callTool({name:"get_context",arguments:{sessionId:id}});
+    assert.equal(JSON.parse(agy.content[0].text).actor,"antigravity");
+    console.log("PeerFlow MCP: codex + claude + antigravity connected.");
   } finally {
     await Promise.allSettled(clients.map(c=>c.close()));
     rmSync(temp,{recursive:true,force:true,maxRetries:4});

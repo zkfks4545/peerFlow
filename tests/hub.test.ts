@@ -71,5 +71,75 @@ it("shares session within a folder and isolates a second folder",async()=>{
     const read={name:"get_context",arguments:{sessionId}};
     expect((await b.callTool(read)).isError).toBeFalsy();
     expect((await other.callTool(read)).isError).toBe(true);
+    const agy=await connect("one","antigravity");
+    expect((await agy.callTool(read)).isError).toBe(true);
+    const build=await a.callTool({name:"start_peerflow",arguments:{
+      mode:"Build",peer:"agy",goal:"shop",acceptance:"test",constraints:"local"
+    }});
+    const next=JSON.parse((build.content as {text:string}[])[0]!.text);
+    expect(next.invited).toBe("antigravity");
+    const context={name:"get_context",arguments:{sessionId:next.sessionId}};
+    expect((await agy.callTool(context)).isError).toBeFalsy();
+    expect((await b.callTool(context)).isError).toBe(true);
   } finally {await Promise.allSettled(clients.map(c=>c.close()));cleanup();}
 },30000);
+
+it.each(["", JSON.stringify({mcpServers:{other:{command:"other"}},custom:42})])("manages agy across updates and preserves the profile %s",raw=>{
+  const {home,run,cleanup}=fixture();
+  const dir=join(home,".gemini","config");
+  const file=join(dir,"mcp_config.json");
+  const skill=join(dir,"skills","peerflow","SKILL.md");
+  try {
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(file,raw);
+    run("install");
+    run("update");
+    const data=JSON.parse(readFileSync(file,"utf8"));
+    expect(data.mcpServers.peerflow.args.slice(-3)).toEqual(["--auto","--actor","antigravity"]);
+    expect(readFileSync(skill,"utf8")).toContain('peer="agy"');
+    run("uninstall");
+    expect(existsSync(skill)).toBe(false);
+    expect(readFileSync(file,"utf8").trim() || "").toEqual(raw ? JSON.stringify(JSON.parse(raw),null,2) : "");
+  } finally {cleanup();}
+});
+it("preserves a conflicting agy registration before install and after edits",()=>{
+  const {home,run,cleanup,codex}=fixture();
+  const dir=join(home,".gemini","config"), file=join(dir,"mcp_config.json");
+  try {
+    mkdirSync(dir,{recursive:true});
+    const custom=JSON.stringify({mcpServers:{peerflow:{command:"custom"}}});
+    writeFileSync(file,custom);
+    expect(()=>run("install")).toThrow();
+    expect(readFileSync(codex,"utf8")).not.toContain("peerflow");
+    writeFileSync(file,"{}");
+    run("install");
+    writeFileSync(file,custom);
+    expect(()=>run("update")).toThrow();
+    expect(()=>run("uninstall")).toThrow();
+    expect(readFileSync(file,"utf8")).toBe(custom);
+  } finally {cleanup();}
+});
+
+it("upgrades an old two-provider manifest and removes only the managed agy entries",()=>{
+  const {home,run,cleanup}=fixture();
+  const file=join(home,".gemini","config","mcp_config.json");
+  const skill=join(home,".gemini","config","skills","peerflow","SKILL.md");
+  const manifest=join(home,"PeerFlow","hub-install.json");
+  try {
+    run("install");
+    const old=JSON.parse(readFileSync(manifest,"utf8"));
+    delete old.agy;
+    delete old.skills[skill];
+    writeFileSync(manifest,JSON.stringify(old));
+    rmSync(skill);
+    rmSync(file);
+    run("update");
+    const profile=JSON.parse(readFileSync(file,"utf8"));
+    expect(profile.mcpServers.peerflow.args.at(-1)).toBe("antigravity");
+    profile.mcpServers.extra={command:"keep"};
+    writeFileSync(file,JSON.stringify(profile));
+    run("uninstall");
+    expect(JSON.parse(readFileSync(file,"utf8"))).toEqual({mcpServers:{extra:{command:"keep"}}});
+    expect(existsSync(skill)).toBe(false);
+  } finally {cleanup();}
+});

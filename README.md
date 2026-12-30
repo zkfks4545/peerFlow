@@ -6,6 +6,16 @@
 
 Windows에서 Cerium, Git, Node.js 24.11 이상과 로그인된 Codex·Claude CLI를 준비한다. 이 폴더의 **install.cmd**를 실행한다. 기존 프로필은 로컬 %LOCALAPPDATA%\\PeerFlow\\backups에 백업된다. 백업에는 개인 설정이 포함되므로 공유하지 않는다. 설치 폴더는 그대로 유지한다. Cerium 위치가 다르면 PEERFLOW_CERIUM_EXE에 실행 파일 경로를 설정한다.
 
+### Codex와 Antigravity(agy) 함께 쓰기
+
+Windows에서 로그인된 agy CLI를 준비한다. 기존 사용자는 최신 코드를 받은 뒤 **update.cmd**를 실행한다. 설치와 업데이트는 사용자 폴더의 `.gemini/config/mcp_config.json`에 **peerflow**를 등록하고 `.gemini/config/skills/peerflow/SKILL.md`를 설치한다. `agy mcp list`에서 peerflow가 enabled인지 확인한다. 이 설정은 다른 agy 세션에도 적용된다. Antigravity는 사용자 MCP를 항상 불러오므로 전용 프로필에서 PeerFlow만 사용한다.
+
+Cerium에서 새 Work를 열고 Codex를 선택해 “PeerFlow로 agy랑 같이 재고 차감 모듈을 구현해줘”라고 요청한다. Codex가 `start_peerflow(peer="agy")`로 세션을 열고 Gemini 검토자가 같은 프로젝트에 참여한다. 모델 선택과 개별 도구 사용 권한 확인이 나타날 수 있다. 상대를 생략한 Codex 요청은 Claude를 기본으로 쓴다.
+
+**uninstall.cmd**는 설치 프로그램이 관리하는 세 제공자의 등록과 스킬을 제거한다. 다른 MCP와 세션 DB, 백업은 유지한다. 기존 동명 등록이나 직접 수정한 관리 항목이 발견되면 해당 프로필을 보존하고 중단한다.
+
+### Claude와 함께 쓰기
+
 1. Cerium의 Settings → Projects에서 프로젝트를 선택한다. MCP servers와 Skills에서 peerflow를 확인한다. MCP는 프로젝트별, Codex 스킬은 전체, Claude 스킬은 프로젝트별로 전환된다.
 2. 새 Work에서 Codex를 선택한다. 예를 들어 “PeerFlow로 Claude랑 같이 개발해줘. README의 과제를 구현해줘.” 또는 “PeerFlow로 Claude와 이 설계를 Review해줘.”라고 입력한다.
 3. 두 제공자는 Git 루트별로 세션을 공유한다. Git이 없으면 실행 폴더별로 분리되고 실제 Git 변경 검사는 생략된다. Claude 자식은 외부 서버 일괄 연결을 끄고 설치된 전용 클라이언트를 사용할 수 있다. 일반 권한 확인이 나타날 수 있다. 사용량 한도는 요청에 명시한다. 데스크톱에서는 에이전트가 호출권을 예약하는 방식이다.
