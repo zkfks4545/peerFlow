@@ -1,0 +1,13 @@
+﻿방식,실행 폴더,모델,모델별 턴,주요 작업,입력,출력,입력+출력,캐시 읽기,전체
+단독,solo-UrC7Ko,codex,1,구현과 자체 검사,4463,1810,6273,56261,62534
+계층형,hierarchy-amaPWC,claude,1,독립 검토,12486,1617,14103,39069,53172
+계층형,hierarchy-amaPWC,codex,1,구현·검증·수정,7939,3139,11078,177901,188979
+계층형,hierarchy-amaPWC,codex,2,검토 수신 보고,522,57,579,16732,17311
+PeerFlow,build-HtID0Y,codex,1,초기 제안과 호출,9140,2021,11161,133150,144311
+PeerFlow,build-HtID0Y,codex,2,권한 응답,5224,172,5396,69806,75202
+PeerFlow,build-HtID0Y,claude,1,독립 제안·반론,17205,2705,19910,180593,200503
+PeerFlow,build-HtID0Y,codex,3,명세 수정,3307,670,3977,159375,163352
+PeerFlow,build-HtID0Y,claude,2,명세 승인,3776,936,4712,97834,102546
+PeerFlow,build-HtID0Y,codex,4,구현·검증·제출,3332,1359,4691,210865,215556
+PeerFlow,build-HtID0Y,claude,3,구현 검토,7683,3518,11201,193281,204482
+PeerFlow,build-HtID0Y,codex,5,종료 보고,2132,288,2420,98004,100424
