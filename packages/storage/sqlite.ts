@@ -62,7 +62,7 @@ export class ReviewStore {
       const state: Session = row ? JSON.parse(String(row.snapshot)) : openReview(actor, cmd, now);
       if (state.mode === "Build") {
         const hash = (value:string) => createHash("sha256").update(value).digest("hex");
-        const rootId = this.root ? hash(realpathSync(this.root)) : "artifact";
+        const rootId = this.root ? hash(realpathSync.native(this.root)) : "artifact";
         const workspaceId = this.worktrees && this.root ? "git:" + hash(repository(this.root)) : rootId;
         if (!row && this.worktrees && this.root) state.integration = { rootId, initial: inspect(this.root) };
         if (state.integration && cmd.name === "finalize") check(state.integration.rootId === rootId,"INTEGRATION_ROOT_REQUIRED");

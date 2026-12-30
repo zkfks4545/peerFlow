@@ -18,9 +18,9 @@ async function start() {
   let db=explicitDb;
   let root=explicitRoot;
   if(auto){
-    let project=realpathSync(process.cwd());
+    let project=realpathSync.native(process.cwd());
     try {
-      root=realpathSync(execFileSync("git",["rev-parse","--show-toplevel"],{encoding:"utf8",stdio:"pipe"}).trim());
+      root=realpathSync.native(execFileSync("git",["rev-parse","--show-toplevel"],{encoding:"utf8",stdio:"pipe"}).trim());
       project=root;
     } catch { root=undefined; }
     const key=createHash("sha256").update(process.platform==="win32"?project.toLowerCase():project).digest("hex");

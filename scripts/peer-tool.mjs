@@ -15,7 +15,7 @@ const project=Object.entries(config.projects??{}).find(([p])=>normalize(p)===nor
 assert(!project?.disabledMcpServers?.includes("peerflow"),"PeerFlow disabled in Claude Hub");
 const server=config.mcpServers?.peerflow;
 const script=fileURLToPath(new URL("../dist/mcp/server.js",import.meta.url));
-assert(server && realpathSync(server.args[0])===realpathSync(script),"Check Claude registration");
+assert(server && realpathSync.native(server.args[0])===realpathSync.native(script),"Check Claude registration");
 const [name,json]=process.argv.slice(2);
 const input=JSON.parse(json);
 assert(input.sessionId && !["start_peerflow","convene"].includes(name));

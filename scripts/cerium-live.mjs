@@ -1,10 +1,11 @@
 // Headless Cerium trial. Explicit run modes consume provider usage.
-import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { loadCerium } from "./cerium-source.mjs";
 
+import { createRun } from "../dist/storage/run.js";
 import { consumeCall } from "../dist/adapters/cerium.js";
 const build = process.argv[2] === "--build";
 const baseline = ["--solo","--hierarchy"].includes(process.argv[2]);
@@ -52,9 +53,7 @@ if (mode === "--models") {
 
 if (mode === "--run" || mode === "--preflight") {
   const runs = resolve(".peerflow/runs");
-  mkdirSync(runs, { recursive: true });
-  const runDir = mode === "--run" ? mkdtempSync(join(runs, strategy+"-")) : runs;
-  const database = join(runDir, "review.sqlite");
+  const { runDir, project, database, events, summaryFile } = createRun(runs, strategy);
   const session = "inventory-" + Date.now();
   const A = process.env.PEERFLOW_CODEX_MODEL || "gpt-6.3-astra";
   const B = process.env.PEERFLOW_CLAUDE_MODEL || "claude-sonnet-5-5";
@@ -101,7 +100,7 @@ ${invitation}
   const output = (who, type, data = {}) => {
     const rec = { ms: Date.now() - since, who, type, ...data };
     log.push(rec);
-    writeFileSync(join(runDir, "events.json"), JSON.stringify(log, null, 2));
+    writeFileSync(events, JSON.stringify(log, null, 2));
     console.log(Math.floor(rec.ms / 1000), who, type, data.tool || data.model || data.reason || "");
   };
   console.log("Run directory:", runDir, session);
@@ -307,7 +306,7 @@ ${invitation}
       const valid = Boolean(artifact && !stop && (strategy === "solo" ? !children : children === 1 && peerCalls > 0));
       const summary = {strategy, valid, elapsed:Date.now()-since, peerCalls, stop, usage:log.filter(r=>r.type==="UsageReported")};
       if (artifact) writeFileSync(join(runDir,"inventory.mjs"),artifact,{flag:"wx"});
-      writeFileSync(join(runDir,"summary.json"),JSON.stringify(summary,null,2));
+      writeFileSync(summaryFile,JSON.stringify(summary,null,2));
       output("probe","end",{reason:valid?"COMPLETED":stop||"missing artifact"});
       if (!valid) process.exitCode=2;
       yield* host.stopAgent(lead.id).pipe(Effect.ignore);
@@ -338,7 +337,7 @@ ${invitation}
           writeFileSync(join(runDir,"inventory.mjs"), task.source, {flag:"wx"});
         else process.exitCode = 2;
       }
-      writeFileSync(join(runDir, "summary.json"), JSON.stringify(summary, null, 2));
+      writeFileSync(summaryFile, JSON.stringify(summary, null, 2));
       console.log("Review summary:", JSON.stringify(summary));
     }
     if (
@@ -382,7 +381,7 @@ ${invitation}
             },
           ]),
           OrchestratorConfig.layer({
-            chatDirectory: runDir,
+            chatDirectory: project,
             batchWindow: Duration.millis(250),
             automaticWakeLimit: 5,
             stopChildrenWithLead: true,
