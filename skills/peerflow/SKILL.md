@@ -9,9 +9,11 @@ Use the user's language and project. Preserve goal, constraints, acceptance and 
 
 ## Minimize tool round trips
 
-Discover only exact tool names needed now. Never print the full PeerFlow catalog. Start with start_peerflow, then revise and the chosen Cerium dispatch tool. Discover recovery or managed task tools only if needed. Retain the session ID, version, reviewer ID and draft privately. Do not print stored drafts, raw receipts or full tool schemas. Use replacements for changed bodies.
+Discover the selected workflow's exact names and argument signatures together in one step, including continuation and closing. Never print the entire catalog or search again at each stage. If tools are already visible skip discovery. With ToolSearch, select the required names together when supported. A reviewer selects join_session, get_context, challenge, get_changes, resolve_challenge and approve, adding propose only for Independent. Keep recovery tools separate until an interruption. Retain the session ID, version, reviewer ID and draft privately. Do not print stored drafts, raw receipts or full tool schemas. Use replacements for changed bodies.
 
 Where sequential tool execution in one model step is available, await the first operation and check its result before the next. Never execute dependent calls in parallel. Stop on errors, missing receipts, uncertain dispatch or denied permission. Do not dispatch twice on a retry.
+
+{{DISCOVERY}}
 
 ## Choose one decision and one peer
 

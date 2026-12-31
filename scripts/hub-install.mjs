@@ -1,3 +1,4 @@
+import { discoveryPrompt } from "./discovery.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
@@ -140,7 +141,8 @@ async function run(){
     const file=join(folder,"skills","peerflow","SKILL.md");
     const before=read(file);
     assert(before===null || prior?.skills[file]===sha(before),"Existing or edited peerflow skill");
-    const skill=read(join(root,"skills","peerflow","SKILL.md")).replaceAll("{{BRIDGE}}",join(root,"scripts","peer-tool.mjs").replaceAll("\\","/"));
+    const discovery = folder===codex ? discoveryPrompt("installed") : "";
+    const skill=read(join(root,"skills","peerflow","SKILL.md")).replace("{{DISCOVERY}}",()=>discovery).replaceAll("{{BRIDGE}}",join(root,"scripts","peer-tool.mjs").replaceAll("\\","/"));
     state.skills[file]=sha(skill);
     stage(file,before,removing?null:skill);
   }

@@ -24,6 +24,10 @@ it("installs once, updates, preserves settings edited later and removes owned fi
     expect(config.match(/\[mcp_servers.peerflow\]/g)).toHaveLength(1);
     expect(JSON.parse(readFileSync(claude,"utf8")).mcpServers.peerflow.args).toContain("claude");
     for (const p of [".codex",".claude"]) expect(existsSync(join(home,p,"skills/peerflow/SKILL.md"))).toBe(true);
+    const installed=readFileSync(join(home,".codex/skills/peerflow/SKILL.md"),"utf8");
+    expect(installed).toContain("ONE functions.exec");
+    expect(installed).not.toContain("{{DISCOVERY}}");
+    expect(readFileSync(join(home,".claude/skills/peerflow/SKILL.md"),"utf8")).not.toContain("ALL_TOOLS");
     writeFileSync(codex,config+"\n[extra]\nnumber = 4\n");
     run("uninstall");
     expect(readFileSync(codex,"utf8")).toContain("[extra]");

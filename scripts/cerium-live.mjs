@@ -1,3 +1,4 @@
+import { discoveryPrompt } from "./discovery.mjs";
 import { summarize } from "../dist/adapters/metrics.js";
 // Headless Cerium trial. Explicit run modes consume provider usage.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -68,7 +69,7 @@ if (mode === "--run" || mode === "--preflight") {
   let peerCalls = 0;
   let artifact;
   const shared = confirm ? "Cerium 재고 과제. "+assignment+" "+limits+" 세션 "+session+
-    " 외부 파일·네트워크·셸 금지. peerflow와 cerium MCP만 사용. 지금 필요한 도구 이름만 탐색. 전체 도구 목록·명세 원문·도구 응답 재출력 금지. 요청별 고유 requestId 사용. 검토자는 추가 위임 금지." : baseline ? assignment + " 외부 파일, 셸, 인터넷 사용 금지. 코드 실행 없이 설계 검토." : build ? "PeerFlow Build. Use only PeerFlow and Cerium MCP, no shell or external tools. Submit code as source in submit_result. Review source via list_tasks. Report static inspection accurately. Session " + session + "\\n" + skill :
+    " 외부 파일·네트워크·셸 금지. peerflow와 cerium MCP만 사용. 역할별로 후속 단계까지 필요한 도구를 한 번에 탐색하고 재사용. 전체 도구 목록·명세 원문·도구 응답 재출력 금지. 요청별 고유 requestId 사용. 검토자는 추가 위임 금지." : baseline ? assignment + " 외부 파일, 셸, 인터넷 사용 금지. 코드 실행 없이 설계 검토." : build ? "PeerFlow Build. Use only PeerFlow and Cerium MCP, no shell or external tools. Submit code as source in submit_result. Review source via list_tasks. Report static inspection accurately. Session " + session + "\\n" + skill :
     "시험용 PeerFlow Review. 두 참여자 모두 아래의 공통 조건을 따른다. 코드·파일·브라우저·셸·인터넷을 사용하지 말고 제공된 peerflow 도구로만 제안과 검토를 제출한다. 도구 탐색은 허용. 발의자만 cerium 도구로 정해진 상대를 호출할 수 있다. 응답은 한국어로 간결하게.\n" +
     "세션 " +
     session +
@@ -136,7 +137,10 @@ ${invitation}
           },
         },
         trustedMcpServers: baseline ? opts.trustedMcpServers : [...opts.trustedMcpServers, "peerflow"],
-        appendSystemPrompt: opts.appendSystemPrompt + "\n" + shared + "\n" + extra,
+        appendSystemPrompt: opts.appendSystemPrompt + "\n" + shared + "\n" + extra +
+          (baseline ? "" : provider==="codex"
+            ? "\n"+discoveryPrompt(confirm ? "confirm" : build ? "legacyBuild" : "legacyReview")
+            : "\nWhen using ToolSearch, select the required PeerFlow tools for all review rounds together once. Reuse them."),
       });
       if (provider !== "claude") return started;
       return started.pipe(Effect.map(client => ({
