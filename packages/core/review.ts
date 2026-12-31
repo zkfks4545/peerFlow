@@ -3,18 +3,24 @@ import { startBuild, validatePlan, updateBuild, type Build } from "./build.js";
 import type { TaskPlan } from "./protocol.js";
 import { type Command, check, Rejected } from "./protocol.js";
 
+import { diff, split, validateDependencies, type Dependency } from "./changes.js";
+
 interface Plan { author: string; plan: string; verification: string }
 interface Spec {
+  dependencies?: Dependency[];
   tasks?: TaskPlan[];
   version: number; author: string; specification: string; rationale: string;
   approval?: { reviewer: string; evidence: string };
 }
 interface Challenge {
   id: number; by: string; version: number; severity: string; issue: string; evidence: string;
+  sections?: string[];
+  invalidated?: boolean;
   resolution?: { version: number; evidence: string };
 }
 type Phase = "CANCELLED" | "PAUSED" | "IMPLEMENTING" | "VERIFYING" | "ANALYZING" | "DELIBERATING" | "SPECIFYING" | "FINALIZING" | "COMPLETED" | "BLOCKED";
 export interface Session {
+  workflow?: "Confirm" | "Independent";
   runtime?: Runtime;
   mode?: "Review" | "Build";
   build?: Build;
@@ -53,6 +59,11 @@ export function openReview(actor: string, cmd: Command, now: number): Session {
   const s: Session = { sessionId, mode: cmd.input.mode, initiator: actor, invited: peer, joined: [actor], context: { goal, constraints, acceptance },
     phase: "ANALYZING", deadline: now + analysisSeconds * 1000, plans: [], specs: [], challenges: [],
     maxRounds, maxCalls, calls: 0, events: [] };
+  s.workflow = cmd.input.workflow;
+  if (s.workflow === "Confirm") {
+    s.phase = "SPECIFYING";
+    s.releasedAt = now;
+  }
   if (cmd.input.timeLimitSeconds) s.expiresAt = now + cmd.input.timeLimitSeconds * 1000;
   s.maxRetries = cmd.input.maxRetries ?? 3;
   const r = runtime(s,now);
@@ -78,21 +89,25 @@ function budget(s: Session) {
 }
 
 function status(s: Session, actor: string) {
-  return { sessionId: s.sessionId, mode: s.mode ?? "Review", actor, initiator: s.initiator, invited: s.invited,
+  return { sessionId: s.sessionId, mode: s.mode ?? "Review", workflow: s.workflow ?? "Legacy", actor, initiator: s.initiator, invited: s.invited,
     joined: s.joined, phase: s.phase, deadline: s.deadline, submitted: s.plans.map(p => p.author),
     releasedAt: s.releasedAt, version: s.specs.length, sequence: s.events.length,
     lead: s.runtime?.lead ?? s.initiator, epoch: s.runtime?.epoch ?? 1, blockedBy: s.blocker?.by };
 }
 
+function blocking(c: Challenge) {
+  return c.severity === "Critical" || c.severity === "Major";
+}
+
 function openIssues(s: Session) {
-  return s.challenges.filter(c => c.resolution?.version !== s.specs.length);
+  return s.challenges.filter(c => !c.resolution || c.invalidated ||
+    (blocking(c) && !c.sections && c.resolution.version !== s.specs.length && c.invalidated === undefined));
 }
 
 function verifiedVersion(s: Session, version: number) {
   const spec = s.specs.at(-1);
   check(spec?.version === version, "STALE_VERSION");
-  check(!openIssues(s).some(c => ["Critical", "Major"].includes(c.severity)), "BLOCKING_CHALLENGE");
-  check(openIssues(s).length === 0, "RECHECK_REQUIRED");
+  check(!openIssues(s).some(blocking), "BLOCKING_CHALLENGE");
   return spec;
 }
 
@@ -102,6 +117,8 @@ function publicTasks(s: Session) {
 
 function report(s: Session) {
   return { mode: s.mode ?? "Review", sessionId: s.sessionId, phase: s.phase, context: s.context, specification: s.specs.at(-1),
+    ...(s.workflow && s.mode === "Build" && s.phase === "COMPLETED" &&
+      {handoff: {host: "Cerium", version: s.committed, implementation: "pending", verification: "pending"}}),
     build: s.build && { tasks: publicTasks(s), changes: s.build.history.map(({version,reason,affected})=>({version,reason,affected})) }, blocker: s.blocker, unresolved: openIssues(s), budget: budget(s) };
 }
 
@@ -123,7 +140,29 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
       return { version, markdown: "# " + s.context.goal + " · v" + version + "\n\n" + spec.specification + "\n" + (plan ? "\n## Tasks\n\n" + plan + "\n" : "") };
     }
     case "get_changes": {
-      const { after } = cmd.input;
+      const { after, fromVersion } = cmd.input;
+      if (fromVersion !== undefined) {
+        const latest = s.specs.at(-1);
+        check(latest && fromVersion <= latest.version, "UNKNOWN_VERSION");
+        check(!s.build && !latest.tasks, "USE_MANAGED_CONTEXT");
+        const pending = openIssues(s);
+        const blockers = pending.filter(blocking);
+        const delta = diff(s.specs[fromVersion - 1], latest);
+        const changed = new Set(delta.changes.map(c => c.section));
+        const parts = split(latest.specification);
+        const relatedSections = delta.affected
+          .filter(section => !changed.has(section) && parts.has(section))
+          .map(section => ({ section, text: parts.get(section) }));
+        return {
+          sessionId: s.sessionId, sequence: s.events.length, phase: s.phase,
+          fromVersion, version: latest.version, author: latest.author,
+          rationale: latest.rationale, approval: latest.approval,
+          ...delta, relatedSections,
+          pendingChallengeIds: blockers.map(c => c.id),
+          myPendingChallengeIds: blockers.filter(c => c.by === actor).map(c => c.id),
+          challenges: pending,
+        };
+      }
       const events = s.events.filter(e => e.sequence > after).slice(0, 100);
       return { events, lastSequence: s.events.length };
     }
@@ -134,13 +173,23 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
       const requested = cmd.input.specVersion;
       const specification = requested === undefined ? s.specs.at(-1) : s.specs[requested - 1];
       check(requested === undefined || specification, "UNKNOWN_VERSION");
-      const pending = openIssues(s);
+      const pending = openIssues(s).filter(blocking);
+      if (cmd.input.sections) {
+        check(specification, "UNKNOWN_VERSION");
+        const parts = split(specification.specification);
+        const selected = cmd.input.sections.map(section => {
+          check(parts.has(section), "UNKNOWN_SECTION");
+          return {section, text: parts.get(section)};
+        });
+        return {version: specification.version, sections: selected};
+      }
       return { ...common,
         runtime: s.runtime, budget: budget(s),
         pendingChallengeIds: pending.map(c => c.id),
         myPendingChallengeIds: pending.filter(c => c.by === actor).map(c => c.id),
-        proposals: s.plans, challenges: s.challenges, specification,
-        blocker: s.blocker, ...(["BLOCKED","COMPLETED"].includes(s.phase) && { report: report(s) }) };
+        ...(s.plans.length && (!specification || cmd.input.history) ? { proposals: s.plans } : {}),
+        challenges: cmd.input.history ? s.challenges : openIssues(s), specification,
+        blocker: s.blocker, ...(cmd.input.history && ["BLOCKED","COMPLETED"].includes(s.phase) && { report: report(s) }) };
     }
     case "convene": throw new Rejected("SESSION_EXISTS");
   }
@@ -175,6 +224,7 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
       break;
     case "reserve_call":
       check(lead, "INITIATOR_ONLY");
+      check(s.phase !== "FINALIZING", "SPEC_CLOSED");
       check(s.calls < s.maxCalls, "CALL_LIMIT");
       s.calls++;
       break;
@@ -190,8 +240,15 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
       const { version, severity, issue, evidence } = cmd.input;
       check(version === s.specs.length, "STALE_VERSION");
       check(current ? current.author !== actor : s.plans.some(p => p.author !== actor), "OTHER_AUTHOR_REQUIRED");
-      s.challenges.push({ id: s.challenges.length + 1, by: actor, version, severity, issue, evidence });
-      if (current) delete current.approval;
+      const { sections } = cmd.input;
+      if (sections) {
+        check(current, "UNKNOWN_SECTION");
+        const keys = split(current.specification);
+        check(sections.every(k => keys.has(k)), "UNKNOWN_SECTION");
+      }
+      const item = { id: s.challenges.length + 1, by: actor, version, severity, issue, evidence, sections };
+      s.challenges.push(item);
+      if (current && blocking(item)) delete current.approval;
       break;
     }
     case "revise": {
@@ -200,20 +257,41 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
       check(baseVersion === s.specs.length, "STALE_VERSION");
       check(s.specs.length < s.maxRounds, "ROUND_LIMIT");
       const { tasks } = cmd.input;
-      check(Boolean(tasks) === (s.mode === "Build"), "BUILD_PLAN_REQUIRED");
+      check(Boolean(tasks) === (s.mode === "Build" && !s.workflow), "BUILD_PLAN_REQUIRED");
       if (tasks) validatePlan(tasks);
-      s.specs.push({ tasks, version: baseVersion + 1, author: actor, specification, rationale });
+      const next = { tasks, version: baseVersion + 1, author: actor, specification, rationale,
+        dependencies: cmd.input.dependencies ?? current?.dependencies };
+      validateDependencies(next);
+      if (current) {
+        const { affected } = diff(current, next);
+        const tasksChanged = JSON.stringify(current.tasks) !== JSON.stringify(tasks);
+        for (const issue of s.challenges) {
+          if (!blocking(issue) || !issue.resolution) continue;
+          if (tasksChanged || (affected.length && (!issue.sections || issue.sections.some(k => affected.includes(k))))) {
+            issue.invalidated = true;
+          }
+        }
+      }
+      s.specs.push(next);
       s.phase = "SPECIFYING";
       break;
     }
     case "resolve_challenge": {
       check(s.phase === "SPECIFYING", "NOT_REVIEWABLE");
-      const { challengeId, version, evidence } = cmd.input;
+      const { challengeId, version, evidence, sections } = cmd.input;
       const item = s.challenges[challengeId - 1];
       check(item?.by === actor, "CHALLENGER_ONLY");
       check(current?.version === version, "STALE_VERSION");
       check(item.resolution?.version !== version, "ALREADY_RESOLVED");
+      if (sections) {
+        const keys = split(current.specification);
+        check(sections.every(k => keys.has(k)), "UNKNOWN_SECTION");
+        item.sections = sections;
+      }
+      // After a deletion, a stale anchor cannot protect against future regressions.
+      if (item.sections?.some(k => !split(current.specification).has(k))) delete item.sections;
       item.resolution = { version, evidence };
+      item.invalidated = false;
       break;
     }
     case "approve": {

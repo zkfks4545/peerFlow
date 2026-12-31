@@ -99,14 +99,87 @@ describe("Review protocol", () => {
     expect(() => revise(1)).toThrow("SESSION_CLOSED");
   });
 
-  it("requires fresh checks of all prior notes before approval and commit", () => {
+  it("hands off a single draft with advisory notes",()=>{
+    call("A","convene",{...init,workflow:"Confirm",mode:"Build"});
+    revise();
+    write("B","join_session");
+    expect(call("B","get_context")).toMatchObject({specification:{version:1}});
+    expect(call("B","get_context")).not.toHaveProperty("proposals");
+    write("B","approve",version1);
+    challenge(1,"Preference");
+    write("A","commit_spec",{version:1});
+    expect(()=>write("A","reserve_call")).toThrow("SPEC_CLOSED");
+    expect(write("A","finalize",{version:1})).toMatchObject({handoff:{host:"Cerium",verification:"pending"},unresolved:[{severity:"Preference"}]});
+  });
+
+  it("retains unaffected decisions and returns a compact version diff",()=>{
+    discuss();
+    const stable="## A\n"+"stable ".repeat(100);
+    const draft=(baseVersion:number,body:string)=>write("A","revise",{requestId:"s"+baseVersion,baseVersion,specification:stable+"\n## B\n"+body,rationale:"update"});
+    draft(0,"old");
+    write("B","challenge",{version:1,severity:"Major",issue:"A",evidence:"check",sections:["A"]});
+    write("B","resolve_challenge",{challengeId:1,...version1});
+    draft(1,"new");
+    const changes=call("B","get_changes",{fromVersion:1});
+    expect(JSON.stringify(changes)).not.toContain("stable");
+    expect(JSON.stringify(changes).length).toBeLessThan(JSON.stringify(call("B","get_context")).length / 2);
+    expect(call("B","get_context",{sections:["B"]})).toEqual({version:2,sections:[{section:"B",text:"new"}]});
+    expect(call("B","get_context")).not.toHaveProperty("proposals");
+    expect(call("B","get_context",{history:true})).toHaveProperty("proposals");
+    expect(changes).toMatchObject({version:2,changes:[{section:"B",before:"old",after:"new"}],pendingChallengeIds:[]});
+    expect(()=>write("A","commit_spec",{version:2})).toThrow("APPROVAL_REQUIRED");
+    write("B","approve",{version:2,evidence:"checked B"});
+  });
+
+  it("reopens only dependent blockers, retaining evidence and requiring independent approval", () => {
+    call("A","convene",{...init,workflow:"Confirm",mode:"Build"});
+    write("B","join_session");
+    const draft = (baseVersion:number) => write("A","revise",{
+      baseVersion, requestId:"spec"+baseVersion, rationale:"inventory",
+      specification:"## Storage\n"+baseVersion+"\n## Commit\natomic\n## Retry\nreturn saved response",
+      dependencies:[{section:"Retry",dependsOn:["Commit"]},{section:"Commit",dependsOn:["Storage"]}]
+    });
+    draft(0);
+    expect(()=>write("B","challenge",{...version1,severity:"Major",issue:"unknown",sections:["typo"]})).toThrow("UNKNOWN_SECTION");
+    write("B","challenge",{...version1,severity:"Critical",issue:"double debit",sections:["Retry"]});
+    write("B","resolve_challenge",{challengeId:1,...version1});
+    write("B","approve",version1);
+    draft(1);
+    expect(call("B","get_changes",{fromVersion:1})).toMatchObject({
+      affected:["Storage","Commit","Retry"],pendingChallengeIds:[1],
+      challenges:[{invalidated:true,resolution:{version:1}}]
+    });
+    expect(()=>write("B","approve",{requestId:"second",version:2,evidence:"ok"})).toThrow("BLOCKING_CHALLENGE");
+    write("B","resolve_challenge",{requestId:"fixed",challengeId:1,version:2,evidence:"same transaction"});
+    write("B","approve",{requestId:"second",version:2,evidence:"verified storage"});
+    write("A","commit_spec",{version:2});
+    expect(write("A","finalize",{version:2})).toMatchObject({phase:"COMPLETED",unresolved:[]});
+  });
+
+  it("invalidates deleted anchors and refuses to inherit dangling dependencies", () => {
+    call("A","convene",{...init,workflow:"Confirm",maxRounds:3});
+    write("B","join_session");
+    const draft = (baseVersion:number,specification:string,dependencies?:object[]) =>
+      write("A","revise",{requestId:"draft"+baseVersion,baseVersion,specification,dependencies,rationale:"rename"});
+    draft(0,"## A\nold\n## B\ntext",[{section:"B",dependsOn:["A"]}]);
+    write("B","challenge",{...version1,severity:"Major",issue:"atomicity",sections:["A"]});
+    write("B","resolve_challenge",{...version1,challengeId:1});
+    expect(()=>draft(1,"## B\ntext")).toThrow("INVALID_DEPENDENCY");
+    draft(1,"## B\ntext",[]);
+    expect(call("B","get_changes",{fromVersion:1})).toMatchObject({
+      changes:[{section:"A",after:null},{section:"B",dependsOn:[]}],pendingChallengeIds:[1]
+    });
+    write("B","resolve_challenge",{requestId:"check2",version:2,challengeId:1,evidence:"removed"});
+    draft(2,"## B\nchanged");
+    expect(call("B","get_context")).toMatchObject({pendingChallengeIds:[1]});
+  });
+
+  it("permits advisory feedback without mandatory reapproval", () => {
     discuss(); challenge(0, "Minor"); revise();
     write("B", "resolve_challenge", { challengeId: 1, ...version1 });
     revise(1);
     const v2 = { version: 2, evidence: "verified again", requestId: "approve2" };
-    expect(() => write("B", "approve", v2)).toThrow("RECHECK_REQUIRED");
-    expect(() => write("A", "commit_spec", { version: 2 })).toThrow("RECHECK_REQUIRED");
-    write("B", "resolve_challenge", { ...v2, requestId: "check2", challengeId: 1 });
+    expect(call("B","get_context")).toMatchObject({pendingChallengeIds:[]});
     write("B", "approve", v2);
     write("A", "commit_spec", { version: 2 });
     expect(write("A", "finalize", { version: 2 })).toMatchObject({ unresolved: [] });

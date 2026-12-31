@@ -60,7 +60,7 @@ export class ReviewStore {
       const row = this.db.prepare("SELECT snapshot FROM sessions WHERE id=?").get(id);
       const now = this.clock();
       const state: Session = row ? JSON.parse(String(row.snapshot)) : openReview(actor, cmd, now);
-      if (state.mode === "Build") {
+      if (state.mode === "Build" && !state.workflow) {
         const hash = (value:string) => createHash("sha256").update(value).digest("hex");
         const rootId = this.root ? hash(realpathSync.native(this.root)) : "artifact";
         const workspaceId = this.worktrees && this.root ? "git:" + hash(repository(this.root)) : rootId;

@@ -77,10 +77,31 @@ it("shares session within a folder and isolates a second folder",async()=>{
       mode:"Build",peer:"agy",goal:"shop",acceptance:"test",constraints:"local"
     }});
     const next=JSON.parse((build.content as {text:string}[])[0]!.text);
-    expect(next.invited).toBe("antigravity");
+    expect(next).toMatchObject({invited:"antigravity",workflow:"Confirm",phase:"SPECIFYING"});
+    const start = async (fields:object) => {
+      const result = await a.callTool({name:"start_peerflow",arguments:{
+        mode:"Review",goal:"shop",acceptance:"test",constraints:"local",...fields
+      }});
+      return JSON.parse((result.content as {text:string}[])[0]!.text);
+    };
+    expect(await start({risk:"routine"})).toEqual({workflow:"Solo",mode:"Review",calls:0});
+    expect(await start({risk:"routine",peer:"claude"})).toMatchObject({workflow:"Confirm",invited:"claude"});
+    expect(await start({risk:"high"})).toMatchObject({workflow:"Independent",phase:"ANALYZING"});
     const context={name:"get_context",arguments:{sessionId:next.sessionId}};
     expect((await agy.callTool(context)).isError).toBeFalsy();
     expect((await b.callTool(context)).isError).toBe(true);
+    const send = async (client:Client,name:string,fields:object={}) => {
+      const result=await client.callTool({name,arguments:{sessionId:next.sessionId,requestId:name,...fields}});
+      expect(result.isError).toBeFalsy();
+      return JSON.parse((result.content as {text:string}[])[0]!.text);
+    };
+    await send(a,"revise",{baseVersion:0,specification:"atomic",rationale:"no duplicate debit"});
+    await send(agy,"join_session");
+    await send(agy,"approve",{version:1,evidence:"single transaction"});
+    await send(a,"commit_spec",{version:1});
+    expect(await send(a,"finalize",{version:1})).toMatchObject({
+      phase:"COMPLETED",handoff:{host:"Cerium",implementation:"pending",verification:"pending"}
+    });
   } finally {await Promise.allSettled(clients.map(c=>c.close()));cleanup();}
 },30000);
 
@@ -141,5 +162,33 @@ it("upgrades an old two-provider manifest and removes only the managed agy entri
     run("uninstall");
     expect(JSON.parse(readFileSync(file,"utf8"))).toEqual({mcpServers:{extra:{command:"keep"}}});
     expect(existsSync(skill)).toBe(false);
+  } finally {cleanup();}
+});
+
+it("migrates only an exact Claude mirror by opt-in and restores it on uninstall",()=>{
+  const {home,run,cleanup}=fixture();
+  const dir=join(home,".gemini","config");
+  const file=join(dir,"mcp_config.json");
+  const skill=join(dir,"skills","peerflow","SKILL.md");
+  const manifest=join(home,"PeerFlow","hub-install.json");
+  const migrate=()=>execFileSync(process.execPath,["scripts/hub-install.mjs","update","--fixture",home,"--migrate-claude-mirror"],{stdio:"pipe"});
+  try {
+    run("install");
+    const old=JSON.parse(readFileSync(manifest,"utf8"));
+    const mirror={command:old.entry.command,args:old.entry.args,env:{}};
+    delete old.agy;
+    delete old.skills[skill];
+    writeFileSync(manifest,JSON.stringify(old));
+    rmSync(skill);
+    writeFileSync(file,JSON.stringify({mcpServers:{peerflow:{...mirror,env:{custom:"keep"}}}}));
+    expect(migrate).toThrow();
+    const profile={mcpServers:{peerflow:mirror,other:{command:"keep"}}};
+    writeFileSync(file,JSON.stringify(profile));
+    expect(()=>run("update")).toThrow();
+    migrate();
+    run("update");
+    expect(JSON.parse(readFileSync(file,"utf8")).mcpServers.peerflow.args.at(-1)).toBe("antigravity");
+    run("uninstall");
+    expect(JSON.parse(readFileSync(file,"utf8"))).toEqual(profile);
   } finally {cleanup();}
 });

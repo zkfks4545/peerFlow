@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync, lstatSync, rmdirSync } from "node:fs";
 import { join,resolve,dirname } from "node:path";
@@ -108,6 +109,16 @@ async function run(){
   const profile=parse(original?.trim() || "{}");
   const mcp=profile.mcpServers ?? {};
   assert(mcp && typeof mcp==="object" && !Array.isArray(mcp),"Invalid agy MCP settings");
+  // Opt-in migration of an exact local Claude mirror from a two-provider installation.
+  // Preserve the unowned registration so uninstall can restore it.
+  let previous = prior?.agy?.previous;
+  if (action === "update" && prior && !prior.agy && process.argv.slice(3).includes("--migrate-claude-mirror")) {
+    const mirror = cmd("claude");
+    assert(isDeepStrictEqual(mcp.peerflow,mirror) || isDeepStrictEqual(mcp.peerflow,{...mirror,env:{}}),
+      "Expected the same PeerFlow server with an unmodified Claude identity");
+    previous = mcp.peerflow;
+    delete mcp.peerflow;
+  }
   if(prior?.agy){
     assert(prior.agy.file===agyFile,"Antigravity profile changed");
     assert.deepEqual(mcp.peerflow,prior.agy.entry,"Managed Antigravity entry changed");
@@ -116,9 +127,10 @@ async function run(){
   if(!removing || prior?.agy){
     assert(!Object.hasOwn(mcp,"peerflow"),"Existing Antigravity peerflow registration");
     const agyEntry=cmd("antigravity");
-    state.agy={file:agyFile,entry:agyEntry,hadServers:prior?.agy?.hadServers??Object.hasOwn(profile,"mcpServers"),
+    state.agy={file:agyFile,entry:agyEntry,previous,hadServers:prior?.agy?.hadServers??Object.hasOwn(profile,"mcpServers"),
       empty:prior?.agy ? prior.agy.empty : original?.trim() ? "{}\n" : original};
     if(!removing) mcp.peerflow=agyEntry;
+    else if(previous) mcp.peerflow=previous;
     if(state.agy.hadServers || Object.keys(mcp).length) profile.mcpServers=mcp;
     else delete profile.mcpServers;
     const next=removing && !Object.keys(profile).length ? state.agy.empty : JSON.stringify(profile,null,2)+"\n";

@@ -7,6 +7,8 @@ const read = { sessionId: identifier };
 const write = { ...read, requestId: identifier.describe("Unique per actor and session. Reuse only for an identical retry.") };
 const version = z.int().positive();
 
+export const workflow = z.enum(["Confirm","Independent"]);
+const sections = z.array(z.string().trim().min(1).max(4000)).min(1).max(100);
 const task = { ...write, version, taskId: identifier };
 const path = z.string().min(1).max(512).refine(p => !/[\\:*?"<>|\x00-\x1f]/.test(p) &&
   p.split("/").every(part => part && !/[. ]$/.test(part) && part.toLowerCase() !== ".git"));
@@ -77,8 +79,8 @@ export const tools = {
   },
 
   convene: {
-    description: "Start a two-person Review or Build as the requesting agent. Share only the user's original goal, limits and acceptance criteria.",
-    schema: z.strictObject({ ...write, peer: identifier,
+    description: "Start Confirm for one draft or Independent for two blind proposals. Omit workflow only for legacy managed sessions.",
+    schema: z.strictObject({ ...write, peer: identifier, workflow: workflow.optional(),
       timeLimitSeconds: z.int().min(1).max(604800).optional(),
       maxRetries: z.int().min(0).max(100).optional(),
       successor: identifier.optional(), leaseSeconds: z.int().min(1).max(86400).optional(), mode: z.enum(["Review","Build"]).optional(), goal: text, constraints: text, acceptance: text,
@@ -95,8 +97,8 @@ export const tools = {
     schema: z.strictObject(read),
   },
   get_context: {
-    description: "Read common requirements and, after release, proposals, issues and current specification.",
-    schema: z.strictObject({ ...read, specVersion: version.optional() }),
+    description: "First review or recovery only. Never pair with get_changes. After a delta, request sections or explicit specVersion to recover text. Use history for proposals and resolved issues.",
+    schema: z.strictObject({ ...read, specVersion: version.optional(), sections: sections.optional(), history: z.boolean().optional() }),
   },
   propose: {
     description: "Submit one independent plan and a verification method. The receipt contains no plan text.",
@@ -105,22 +107,22 @@ export const tools = {
   challenge: {
     description: "Challenge the other participant's proposal (version 0) or current spec with evidence.",
     schema: z.strictObject({ ...write, version: index, severity: z.enum(["Critical","Major","Minor","Preference"]),
-      issue: text, evidence: text }),
+      issue: text, evidence: text, sections: sections.optional() }),
   },
   revise: {
-    description: "Draft the next spec from both perspectives. For Build include tasks in dependency order with exact relative file paths. Supply the current version, starting at 0. A new version needs new approval.",
-    schema: z.strictObject({ ...write, baseVersion: index, specification: text, rationale: text, tasks: z.array(taskPlan).min(1).max(100).optional() }),
+    description: "Submit one complete spec starting at baseVersion 0. Use ## headings and optional dependencies (section dependsOn headings). Only legacy managed Build requires tasks.",
+    schema: z.strictObject({ ...write, baseVersion: index, specification: text, rationale: text, dependencies: z.array(z.strictObject({ section: text, dependsOn: sections })).max(100).optional(), tasks: z.array(taskPlan).min(1).max(100).optional() }),
   },
   resolve_challenge: {
     description: "As the original challenger, confirm that the current spec addresses the issue.",
-    schema: z.strictObject({ ...write, challengeId: version, version, evidence: text }),
+    schema: z.strictObject({ ...write, challengeId: version, version, evidence: text, sections: sections.optional() }),
   },
   approve: {
     description: "Independently verify and approve the exact current version. The author cannot self-approve.",
     schema: z.strictObject({ ...write, version, evidence: text }),
   },
   commit_spec: {
-    description: "Freeze an independently approved version after all issues have been resolved.",
+    description: "Freeze an independently approved version after Critical and Major issues have been resolved.",
     schema: z.strictObject({ ...write, version }),
   },
   get_committed_spec: {
@@ -128,8 +130,8 @@ export const tools = {
     schema: z.strictObject({ ...read, version }),
   },
   get_changes: {
-    description: "Read the content-free event log after a sequence number. Obtain released text through get_context.",
-    schema: z.strictObject({ ...read, after: index.default(0) }),
+    description: "For a revision call only get_changes(fromVersion). Includes changed text, affected sections and your blockers. Do not also call get_context. Use after for event history. Legacy Build uses get_context instead.",
+    schema: z.strictObject({ ...read, after: index.default(0), fromVersion: index.optional() }),
   },
   get_budget: {
     description: "Read revision count and reserved PeerFlow agent calls. These are not provider token usage.",
@@ -144,7 +146,7 @@ export const tools = {
     schema: z.strictObject({ ...write, reason: text }),
   },
   finalize: {
-    description: "Close a verified Build or approved Review and return the report.",
+    description: "Close spec review. Cerium Build returns a pending handoff. Legacy managed Build requires verified tasks.",
     schema: z.strictObject({ ...write, version }),
   },
 };

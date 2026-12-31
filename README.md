@@ -1,6 +1,6 @@
 # PeerFlow 0.1 · 2인 Review와 Build
 
-두 참여자가 독립 제안과 반박을 거쳐 명세를 확정하고 구현 결과를 교차 검토하는 로컬 MCP 서버다. [프로젝트 요구사항](project.md) · [개발 계획](DEVELOPMENT_PLAN.md)
+필요한 사안에 동료 한 명을 초대해 명세를 검토하는 로컬 MCP 서버다. Cerium이 구현과 결과 검수를 맡는다. [프로젝트 요구사항](project.md) · [개발 계획](DEVELOPMENT_PLAN.md)
 
 ## Cerium에서 한 번에 설치하기
 
@@ -10,7 +10,9 @@ Windows에서 Cerium, Git, Node.js 24.11 이상과 로그인된 Codex·Claude CL
 
 Windows에서 로그인된 agy CLI를 준비한다. 기존 사용자는 최신 코드를 받은 뒤 **update.cmd**를 실행한다. 설치와 업데이트는 사용자 폴더의 `.gemini/config/mcp_config.json`에 **peerflow**를 등록하고 `.gemini/config/skills/peerflow/SKILL.md`를 설치한다. `agy mcp list`에서 peerflow가 enabled인지 확인한다. 이 설정은 다른 agy 세션에도 적용된다. Antigravity는 사용자 MCP를 항상 불러오므로 전용 프로필에서 PeerFlow만 사용한다.
 
-Cerium에서 새 Work를 열고 Codex를 선택해 “PeerFlow로 agy랑 같이 재고 차감 모듈을 구현해줘”라고 요청한다. Codex가 `start_peerflow(peer="agy")`로 세션을 열고 Gemini 검토자가 같은 프로젝트에 참여한다. 모델 선택과 개별 도구 사용 권한 확인이 나타날 수 있다. 상대를 생략한 Codex 요청은 Claude를 기본으로 쓴다.
+Cerium에서 새 Work를 열고 Codex를 선택해 “PeerFlow로 agy랑 같이 재고 차감 모듈을 구현해줘”라고 요청한다. Codex가 `start_peerflow(peer="agy")`로 세션을 열고 Gemini 검토자가 같은 프로젝트에 참여한다. 모델 선택과 개별 도구 사용 권한 확인이 나타날 수 있다. 상대를 생략한 Codex 공동 검수는 Claude가 기본이다.
+
+이전 2인 설치에서 Antigravity에 동일한 서버와 Claude 신분이 복제돼 있으면 일반 업데이트는 중단된다. 이 경우에만 `node scripts/hub-install.mjs update --migrate-claude-mirror`로 복제 항목을 백업하고 Antigravity 신분으로 전환할 수 있다. 제거하면 원래 항목을 복원한다. 다른 서버나 사용자 환경 변수가 있는 항목은 변경하지 않는다.
 
 **uninstall.cmd**는 설치 프로그램이 관리하는 세 제공자의 등록과 스킬을 제거한다. 다른 MCP와 세션 DB, 백업은 유지한다. 기존 동명 등록이나 직접 수정한 관리 항목이 발견되면 해당 프로필을 보존하고 중단한다.
 
@@ -103,17 +105,27 @@ node scripts/cerium-live.mjs --models  # 계정에 제공되는 모델 확인
 4. 양쪽의 `get_context` 응답에서 `actor`는 서로 다르고 목표가 일치해야 한다. 한쪽이 먼저 제출한 후 상대가 제출하기 전에는 `proposals`가 없어야 한다. Cerium의 자식 결과 텍스트에도 초안 대신 접수 여부만 남기는지 확인한다.
 5. 한쪽이 상대방 대신 승인하거나 명세 작성자가 자기 명세를 단독 승인할 수 없어야 한다. 사용자 결정이 필요한 경우 잔여 쟁점과 비용을 보고한다. 실제 모델 호출에는 해당 제공자의 사용량이 적용된다.
 
+## Cerium의 참여 방식
+
+- 단순하고 되돌릴 수 있는 작업은 `start_peerflow(risk="routine")`에서 상대와 방식을 생략하면 세션을 만들지 않고 Solo를 반환한다. 공동 검수 요청이나 특정 모델 지정은 우선한다.
+- 일반 검수는 기본 Confirm이다. 발의자가 `revise(baseVersion=0)`로 명세 하나를 공유하고 상대는 참여 후 바로 검토한다.
+- 설계 대안이 필요한 고위험 판단은 `risk="high"`로 Independent를 사용한다. 기존 초안을 확인할 때는 위험도와 무관하게 `workflow="Confirm"`을 지정할 수 있다. 위험도와 상대는 호출자가 판단한다.
+- Review는 명세 확정으로 끝난다. Build의 `finalize`는 명세와 구현·검증 대기 상태를 반환한다. Cerium의 발의자가 이어서 구현과 테스트, 결과 검수를 진행한다. 인계 응답만으로 Cerium 작업이 자동 실행되지는 않는다.
+
 ## 프로토콜과 제한
 
 - `convene`의 발신자가 발의자다. `join_session`으로 초대된 상대가 참여한다. 모든 변경 요청에는 같은 세션과 참여자 안에서 고유한 `requestId`를 사용한다. 재전송에는 같은 ID와 같은 입력을 사용한다.
-- `propose`는 1인 1회다. 두 명이 제출하거나 기한이 지나면 다음 접근 시 공개된다. 미제출을 승인으로 간주하지 않는다. `get_session`과 `get_changes`는 상태와 이벤트만 전달한다.
-- `challenge` → `revise` → `resolve_challenge` → `approve` → `commit_spec` → `finalize`로 검토한다. 이견이 없으면 반박·해결 단계를 생략할 수 있다. `get_context`의 `specVersion`으로 이전 명세를 읽는다. 새 버전 발행 시 전체 명세를 재검토한다. 각 제기자는 myPendingChallengeIds에 있는 모든 등급의 쟁점을 재검토하고 수정이 확인된 각 ID에 현재 버전으로 resolve_challenge를 호출한다. pendingChallengeIds가 비어야 승인과 확정이 가능하다.
-- `get_budget`은 명세 버전 수와 `reserve_call`로 예약한 호출 수를 센다. 기본값은 2회와 8회다. Cerium이 PeerFlow를 통하지 않고 실행한 호출이나 실제 토큰 사용량은 통제하지 않는다.
+- Independent와 기존 세션에서만 각자 `propose`를 제출한다. 둘 다 제출하거나 기한이 지나면 공개한다. 미제출은 승인이 아니다.
+- `get_context`는 명세가 있으면 현재 명세와 열린 이견을 제공한다. 일부 구역만 필요하면 `sections`를 지정한다. 이전 제안과 해결 이력은 `history=true`로 조회한다. `get_changes(after)`는 이벤트, `get_changes(fromVersion)`는 명세 변경 전후와 영향 범위를 반환한다.
+- 수정안 검토는 `get_changes(fromVersion)` 한 번으로 진행한다. `changes`에 변경 전후 본문, `relatedSections`에 간접 영향을 받는 구역 본문, `myPendingChallengeIds`에 본인이 확인할 중대 이견이 담긴다. 같은 MCP 연결에서 마지막 변경분을 받은 뒤 세션 상태가 그대로라면 기본 `get_context`는 중복 본문 대신 `alreadyProvidedBy`를 반환한다. 문맥 복구 시 `sections` 또는 `specVersion`을 명시한다. Legacy Build는 작업 목록이 포함된 `get_context`만 사용한다.
+- 명세의 `## 제목`을 고정하고 `revise`에 `dependencies: [{"section":"재시도","dependsOn":["저장"]}]`을 전달한다. 생략하면 이전 관계를 유지하며 빈 배열은 관계를 제거한다. `challenge` 또는 `resolve_challenge`에 `sections: ["재시도"]`를 지정한다. 해당 구역이나 직간접 의존 대상이 바뀌면 중대 이견을 다시 연다. 범위가 없는 중대 이견은 전체에 적용한다. 중복 제목이나 코드 블록이 있는 문서는 전체 단위로 취급한다.
+- Critical과 Major만 승인을 막는다. 제기자가 수정 근거를 확인하고 해결한다. Minor와 Preference는 보고서에 남긴 채 진행할 수 있다. 새 버전마다 비작성자가 변경분을 확인하고 `approve`한 뒤 `commit_spec`, `finalize`한다.
+- `get_budget`은 명세 버전 수와 `reserve_call`로 예약한 호출 수를 센다. 기본값은 start_peerflow에서 2회와 4회, convene에서 2회와 8회다. Cerium이 PeerFlow를 통하지 않고 실행한 호출이나 실제 토큰 사용량은 통제하지 않는다.
 - `report_blocker`는 현재 세션을 차단한다. 복구 가능한 중단에는 pause_session을 쓴다. SQLite 재연결 시 기존 명세, 검토 이력, 미완료 상태를 다시 읽을 수 있다.
 - 서버 인자에 고정한 참여자 ID는 같은 PC에서 프로세스를 직접 실행하거나 DB를 읽을 수 있는 사용자를 격리하지 않는다. 초안 비공개는 PeerFlow 도구 응답 범위에서 보장한다. 초안은 로컬 SQLite에 평문으로 보존된다. 알려진 일부 인증값 형식만 차단하므로 비밀정보는 입력하지 않는다.
-## Build와 복구
+## 독립 실행용 Legacy Build와 복구
 
-- convene에서 mode를 Build로 지정한다. revise의 tasks 배열에 id, description, paths(상대 파일명), dependsOn을 의존 순서대로 넣는다. commit_spec으로 작업을 생성한다. list_tasks → claim_task → reserve_scope → submit_result → 다른 참여자의 submit_evidence와 review_result → finalize 순으로 진행한다. 반려 시 수정하고 새 revision을 검증한다.
+- 기존 실험과 독립 실행은 convene에서 workflow를 생략하고 mode를 Build로 지정한다. revise의 tasks 배열에 id, description, paths(상대 파일명), dependsOn을 의존 순서대로 넣는다. commit_spec으로 작업을 생성한다. list_tasks → claim_task → reserve_scope → submit_result → 다른 참여자의 submit_evidence와 review_result → finalize 순으로 진행한다. 반려 시 수정하고 새 revision을 검증한다.
 - 실제 파일 비교는 양쪽 MCP 서버에 같은 --root <Git 루트 절대 경로>를 전달한다. 별도 DB를 쓰고 다른 수정이 없는 전용 작업 폴더에서 진행한다. 예약 전후에 추적 파일과 무시되지 않은 새 파일의 내용을 비교한다. 동시 편집으로 다른 변경이 섞이면 제출이 거절될 수 있다. --root 생략 시 신고된 경로와 제출 자료로 검토한다.
 - 같은 저장소의 여러 Worktree를 사용하면 모든 서버에 --worktrees와 각자의 --root를 지정한다. 세션을 생성한 통합 루트에서 최종 확정한다. 검토자는 제출자의 Worktree에 자신의 ID로 연결해 파일을 확인한다. 승인된 변경을 통합 루트에 병합하고 테스트한 뒤 finalize한다. 충돌, 누락된 변경 및 승인 후 수정은 거절된다. 전용 작업 폴더와 별도 DB를 사용한다.
 - node scripts/m7-recovery.mjs는 전용 Cerium 자식 프로세스를 강제 종료하고 승계를 검사한다. node scripts/m7-worktrees.mjs는 격리된 Git 저장소에서 동시 구현과 충돌을 검사한다. 두 명령 모두 빌드 후 사용하며 모델 호출 없이 실행한다.

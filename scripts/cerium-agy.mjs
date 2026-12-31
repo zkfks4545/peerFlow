@@ -77,7 +77,7 @@ if (mode === "--run" || mode === "--preflight") {
   const assignment = `${goal}. ${criteria} Node 24 node:sqlite, inventory.mjs 단일 모듈 export function deduct(db,id), db는 DatabaseSync, 초기 테이블 stock(n INTEGER) 한 행 및 results(id TEXT PRIMARY KEY, status INTEGER). 반환값 200 또는 409. db 연결은 호출자가 관리. 외부 의존성 금지.`;
   let peerCalls = 0;
 
-  const startText = "PeerFlow Build with Antigravity. "+assignment+" Discover installed peerflow start_peerflow and call it first with peer=agy. Stop if absent. Use peerflow skill with partner antigravity instead of claude. Reviewer pf-antigravity worktree false access ask (readOnly disables Bash). Max 3 calls, maxCalls 3. Do not send permission prompts or extra messages. Three stages: proposals, spec approval, implementation review. Only edit inventory.mjs in cwd. No external network. Use apply_patch. Reviewer MUST use peerflow MCP directly, no shell, use MCP list_tasks to read source. Include actor antigravity and remind reviewer to join_session and propose independently. Lead test via node --check inventory.mjs. Use task id inventory. Confirm submit_result succeeded BEFORE requesting review. Reviewer must submit_evidence and review_result on exact revision. Then finalize. Recheck all challenges on latest version.";
+  const startText = "PeerFlow Build with Antigravity. "+assignment+" Discover installed peerflow start_peerflow and call it first with peer=agy and workflow=Legacy for this managed benchmark. Stop if absent. Use peerflow skill with partner antigravity instead of claude. Reviewer pf-antigravity worktree false access ask (readOnly disables Bash). Max 3 calls, maxCalls 3. Do not send permission prompts or extra messages. Three stages: proposals, spec approval, implementation review. Only edit inventory.mjs in cwd. No external network. Use apply_patch. Reviewer MUST use peerflow MCP directly, no shell, use MCP list_tasks to read source. Include actor antigravity and remind reviewer to join_session and propose independently. Lead test via node --check inventory.mjs. Use task id inventory. Confirm submit_result succeeded BEFORE requesting review. Reviewer must submit_evidence and review_result on exact revision. Then finalize. Recheck pending blockers only.";
   const since = Date.now();
   const log = [];
   const roleById = new Map();
@@ -267,7 +267,7 @@ if (mode === "--run" || mode === "--preflight") {
         authors: state.plans.map((p) => p.author),
         reviewer: state.specs.at(-1)?.approval?.reviewer,
         pending: state.challenges
-          .filter((c) => c.resolution?.version !== state.specs.length)
+          .filter((c) => ["Critical","Major"].includes(c.severity) && (!c.resolution || c.invalidated))
           .map((c) => c.id),
         usage: log.filter((row) => row.type === "UsageReported"),
       };

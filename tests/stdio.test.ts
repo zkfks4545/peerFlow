@@ -67,3 +67,52 @@ it("shares two independent stdio processes, serializes races, and recovers the s
     rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
   }
 }, 30000);
+
+it("delivers one revision body per MCP connection and allows explicit recovery", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "peerflow-delta-"));
+  const db = join(temp,"review.sqlite");
+  const start = {requestId:"start",peer:"bob",goal:"inventory",constraints:"local",acceptance:"atomic"};
+  const lead = await connectMock("alice",db,temp);
+  const peer = await connectMock("bob",db,temp);
+  try {
+    const id = {sessionId:"confirm"};
+    await lead.call("convene",{...start,...id,workflow:"Confirm",maxRounds:3});
+    await peer.call("join_session",{...id,requestId:"join"});
+    const draft = (baseVersion:number, step:string) => lead.call("revise",{
+      ...id, requestId:"draft"+baseVersion, baseVersion, rationale:"prevent lost results",
+      specification:"## Storage\nunchanged schema\n## Commit\n"+step+"\n## Retry\nreplay stored result",
+      dependencies:[{section:"Retry",dependsOn:["Commit"]}]
+    });
+    await draft(0,"split");
+    expect(await peer.call("get_context",id)).toHaveProperty("specification");
+    await peer.call("challenge",{...id,requestId:"fault",version:1,severity:"Critical",
+      sections:["Commit","Retry"],issue:"lost result",evidence:"crash between commits"});
+    await draft(1,"atomic");
+    const [delta, duplicate] = await Promise.all([
+      peer.call("get_changes",{...id,fromVersion:1}), peer.call("get_context",id)
+    ]);
+    expect(delta).toMatchObject({version:2,author:"alice",myPendingChallengeIds:[1],
+      changes:[{section:"Commit",before:"split",after:"atomic"}],
+      relatedSections:[{section:"Retry",text:"replay stored result"}]});
+    expect(JSON.stringify(delta)).not.toContain("unchanged schema");
+    expect(duplicate).toMatchObject({version:2,alreadyProvidedBy:"get_changes"});
+    expect(duplicate).not.toHaveProperty("specification");
+    expect(await lead.call("get_context",id)).toHaveProperty("specification");
+    expect(await peer.call("get_context",{...id,specVersion:2})).toHaveProperty("specification");
+    expect(await peer.call("get_context",{...id,sections:["Storage"]})).toMatchObject({
+      sections:[{text:"unchanged schema"}]});
+    expect(await peer.call("get_context",{...id,history:true})).toHaveProperty("challenges");
+    const fresh = await connectMock("bob",db,temp);
+    try {
+      expect(await fresh.call("get_context",id)).toHaveProperty("specification");
+    } finally { await fresh.close(); }
+    await peer.call("resolve_challenge",{...id,requestId:"fix",version:2,challengeId:1,evidence:"one transaction"});
+    expect(await peer.call("get_context",id)).toMatchObject({specification:{version:2},pendingChallengeIds:[]});
+    await peer.call("get_changes",{...id,fromVersion:1});
+    await draft(2,"atomic with retry");
+    expect(await peer.call("get_context",id)).toMatchObject({specification:{version:3}});
+  } finally {
+    await Promise.allSettled([lead.close(),peer.close()]);
+    rmSync(temp,{recursive:true,force:true,maxRetries:5});
+  }
+}, 30000);
