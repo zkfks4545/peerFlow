@@ -110,8 +110,10 @@ export const tools = {
       issue: text, evidence: text, sections: sections.optional() }),
   },
   revise: {
-    description: "Submit one complete spec starting at baseVersion 0. Use ## headings and optional dependencies (section dependsOn headings). Only legacy managed Build requires tasks.",
-    schema: z.strictObject({ ...write, baseVersion: index, specification: text, rationale: text, dependencies: z.array(z.strictObject({ section: text, dependsOn: sections })).max(100).optional(), tasks: z.array(taskPlan).min(1).max(100).optional() }),
+    description: "Send specification or replace existing ## bodies via replacements. Lead may reserveCall for the next dispatch. Legacy Build requires tasks.",
+    schema: z.strictObject({ ...write, baseVersion: index, specification: text.optional(),
+      replacements: z.array(z.strictObject({section: text, text})).min(1).max(100).optional(),
+      reserveCall: z.boolean().optional(), rationale: text, dependencies: z.array(z.strictObject({ section: text, dependsOn: sections })).max(100).optional(), tasks: z.array(taskPlan).min(1).max(100).optional() }),
   },
   resolve_challenge: {
     description: "As the original challenger, confirm that the current spec addresses the issue.",
@@ -122,8 +124,8 @@ export const tools = {
     schema: z.strictObject({ ...write, version, evidence: text }),
   },
   commit_spec: {
-    description: "Freeze an independently approved version after Critical and Major issues have been resolved.",
-    schema: z.strictObject({ ...write, version }),
+    description: "Freeze approved version. Lead sets finalize=true to close in one call except managed Build.",
+    schema: z.strictObject({ ...write, version, finalize: z.boolean().optional() }),
   },
   get_committed_spec: {
     description: "Read one frozen specification for export.",

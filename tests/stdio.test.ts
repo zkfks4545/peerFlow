@@ -116,3 +116,37 @@ it("delivers one revision body per MCP connection and allows explicit recovery",
     rmSync(temp,{recursive:true,force:true,maxRetries:5});
   }
 }, 30000);
+
+it("limits discovery for review-only clients and completes over stdio",async()=>{
+  const {Client}=await import("@modelcontextprotocol/sdk/client/index.js");
+  const {StdioClientTransport}=await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const temp=mkdtempSync(join(tmpdir(),"pf-review-only-"));
+  const clients=["a","b"].map(name=>new Client({name,version:"1"}));
+  try {
+    for (const [i,c] of clients.entries()) {
+      await c.connect(new StdioClientTransport({command:process.execPath,args:[
+        "dist/mcp/server.js","--db",join(temp,"review.sqlite"),"--actor",i?"b":"a","--review-only"]}));
+      const names=(await c.listTools()).tools.map(t=>t.name);
+      expect(names).not.toContain("submit_result");
+      expect(names).toContain("get_changes");
+    }
+    const send=async(i:number,name:string,args:object={})=>{
+      const result=await clients[i]!.callTool({name,arguments:{sessionId:"s",requestId:name,...args}});
+      const value=JSON.parse((result.content as {text:string}[])[0]!.text);
+      if (result.isError) throw Error(value.error);
+      return value;
+    };
+    const init={mode:"Build",peer:"b",goal:"test",constraints:"local",acceptance:"once"};
+    await expect(send(0,"convene",init)).rejects.toThrow("MANAGED_BUILD_DISABLED");
+    await send(0,"convene",{...init,workflow:"Confirm"});
+    await send(0,"revise",{baseVersion:0,rationale:"draft",specification:"## A\nold",reserveCall:true});
+    await send(1,"join_session");
+    await send(0,"revise",{requestId:"two",baseVersion:1,rationale:"fix",replacements:[{section:"A",text:"new"}],reserveCall:true});
+    await send(1,"approve",{version:2,evidence:"ok"});
+    expect(await send(0,"commit_spec",{version:2,finalize:true})).toMatchObject({
+      phase:"COMPLETED",budget:{callsReserved:2},handoff:{verification:"pending"}});
+  } finally {
+    await Promise.allSettled(clients.map(c=>c.close()));
+    rmSync(temp,{recursive:true,force:true,maxRetries:5});
+  }
+},30000);

@@ -3,7 +3,7 @@ import { startBuild, validatePlan, updateBuild, type Build } from "./build.js";
 import type { TaskPlan } from "./protocol.js";
 import { type Command, check, Rejected } from "./protocol.js";
 
-import { diff, split, validateDependencies, type Dependency } from "./changes.js";
+import { diff, replaceSections, split, validateDependencies, type Dependency } from "./changes.js";
 
 interface Plan { author: string; plan: string; verification: string }
 interface Spec {
@@ -82,6 +82,13 @@ function releaseIfReady(s: Session, now: number) {
   s.phase = s.plans.length === 0 ? "BLOCKED" : "DELIBERATING";
   if (!s.plans.length) s.blocker = { by: "runtime", reason: "NO_PROPOSALS" };
   event(s, now, null, s.plans.length === 2 ? "all_submitted" : "deadline_reached");
+}
+
+function reserve(s: Session, lead: boolean) {
+  check(lead, "INITIATOR_ONLY");
+  check(s.phase !== "FINALIZING", "SPEC_CLOSED");
+  check(s.calls < s.maxCalls, "CALL_LIMIT");
+  s.calls++;
 }
 
 function budget(s: Session) {
@@ -223,10 +230,7 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
       r.members.push({actor,until:now+r.leaseMs});
       break;
     case "reserve_call":
-      check(lead, "INITIATOR_ONLY");
-      check(s.phase !== "FINALIZING", "SPEC_CLOSED");
-      check(s.calls < s.maxCalls, "CALL_LIMIT");
-      s.calls++;
+      reserve(s, lead);
       break;
     case "propose": {
       check(s.phase === "ANALYZING", "ANALYSIS_CLOSED");
@@ -253,15 +257,23 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
     }
     case "revise": {
       check(s.phase === "DELIBERATING" || s.phase === "SPECIFYING", "NOT_REVIEWABLE");
-      const { baseVersion, specification, rationale } = cmd.input;
+      const { baseVersion, replacements, rationale } = cmd.input;
       check(baseVersion === s.specs.length, "STALE_VERSION");
       check(s.specs.length < s.maxRounds, "ROUND_LIMIT");
+      check(Boolean(cmd.input.specification) !== Boolean(replacements), "INVALID_INPUT");
+      let specification = cmd.input.specification;
+      if (replacements) {
+        check(current, "UNKNOWN_VERSION");
+        specification = replaceSections(current.specification, replacements);
+      }
+      check(specification, "INVALID_INPUT");
       const { tasks } = cmd.input;
       check(Boolean(tasks) === (s.mode === "Build" && !s.workflow), "BUILD_PLAN_REQUIRED");
       if (tasks) validatePlan(tasks);
       const next = { tasks, version: baseVersion + 1, author: actor, specification, rationale,
         dependencies: cmd.input.dependencies ?? current?.dependencies };
       validateDependencies(next);
+      if (cmd.input.reserveCall) reserve(s, lead);
       if (current) {
         const { affected } = diff(current, next);
         const tasksChanged = JSON.stringify(current.tasks) !== JSON.stringify(tasks);
@@ -307,6 +319,10 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
       check(r.epoch === 1 || lead,"STALE_LEAD");
       const spec = verifiedVersion(s, cmd.input.version);
       check(spec.approval && spec.approval.reviewer !== spec.author, "APPROVAL_REQUIRED");
+      if (cmd.input.finalize) {
+        check(lead, "INITIATOR_ONLY");
+        check(!spec.tasks, "MANAGED_BUILD_REQUIRED");
+      }
       s.committed = spec.version;
       if (spec.tasks) startBuild(s, spec.tasks);
       else s.phase = "FINALIZING";
@@ -325,8 +341,23 @@ export function apply(s: Session, actor: string, cmd: Command, now: number): obj
   }
 
   event(s, now, actor, cmd.name);
+  if (cmd.name === "commit_spec" && cmd.input.finalize) {
+    s.phase = "COMPLETED";
+    event(s, now, actor, "finalize");
+    const {sessionId, mode, phase, handoff, unresolved, budget} = report(s);
+    return {sessionId, mode, phase, version:s.committed, approval:current?.approval,
+      handoff, unresolved, budget};
+  }
+  const reserved = cmd.name === "revise" && cmd.input.reserveCall;
+  if (reserved) event(s, now, actor, "reserve_call");
   releaseIfReady(s, now);
   if (cmd.name === "finalize" || (cmd.name === "report_blocker" && s.releasedAt !== undefined)) return report(s);
+  if (reserved || (s.workflow && ["revise","reserve_call","approve","challenge","resolve_challenge"].includes(cmd.name))) {
+    return {sessionId:s.sessionId, version:s.specs.length, phase:s.phase,
+      ...(cmd.name === "challenge" && {challengeId:s.challenges.length}),
+      ...((reserved || cmd.name === "reserve_call") &&
+        {reservation:{number:s.calls, remaining:s.maxCalls-s.calls}})};
+  }
   return { ...status(s, actor), ...(cmd.name === "challenge" && { challengeId: s.challenges.length }),
     ...(cmd.name === "reserve_call" && { budget: budget(s) }) };
 }

@@ -112,6 +112,19 @@ node scripts/cerium-live.mjs --models  # 계정에 제공되는 모델 확인
 - 설계 대안이 필요한 고위험 판단은 `risk="high"`로 Independent를 사용한다. 기존 초안을 확인할 때는 위험도와 무관하게 `workflow="Confirm"`을 지정할 수 있다. 위험도와 상대는 호출자가 판단한다.
 - Review는 명세 확정으로 끝난다. Build의 `finalize`는 명세와 구현·검증 대기 상태를 반환한다. Cerium의 발의자가 이어서 구현과 테스트, 결과 검수를 진행한다. 인계 응답만으로 Cerium 작업이 자동 실행되지는 않는다.
 
+## Codex 호출과 문맥 사용 줄이기
+
+- 첫 초안은 `revise`에 `specification`을 보낸다. 이후에는 기존 `##` 구역의 본문만 `replacements: [{"section":"처리","text":"수정된 본문"}]`으로 교체할 수 있다. 두 입력 중 하나만 사용한다. 제목 추가·삭제·순서 변경, 구역이 불분명한 문서는 전체 명세로 교체한다.
+- 발의자는 검토를 바로 요청할 때 `revise`에 `reserveCall:true`를 지정한다. 수정과 호출 예약은 같은 DB 트랜잭션에서 처리된다. 성공 응답의 `reservation.number`와 `remaining`을 확인한 뒤 같은 실행 단계에서 순서대로 Cerium에 위임한다. 별도의 `reserve_call`은 필요 없다. 실패하거나 이미 위임했는지 불명확하면 호출을 반복하지 않는다. 예약 자체는 모델을 실행하지 않는다.
+- 독립 승인을 받은 뒤 발의자가 `commit_spec`에 `finalize:true`를 지정하면 확정과 종료가 함께 기록된다. 응답은 본문을 생략하고 승인 근거·잔여 이견·예산·인계 상태를 전달한다. 전체 본문은 `get_committed_spec`으로 복구한다. 기존 두 단계 호출도 지원하며 Legacy Build는 구현 검증 후 별도로 종료한다.
+- 설치된 Hub는 기존 도구를 유지한다. 전용 MCP 서버를 `--review-only`로 시작하면 Legacy 작업 관리 도구 9개를 제외하고 Legacy Build 개설을 거절한다. 이 옵션은 도구 목록을 줄이는 용도이며 접근 제어를 대체하지 않는다.
+
+### 성능 측정
+
+`node scripts/cerium-live.mjs --confirm`은 실제 계정 사용량을 소모하는 원자성 실험이다. 승인된 한도 안에서만 사용한다. Codex와 Claude가 전용 서버로 v1 결함 검토와 v2 승인, 구현까지 수행하며 Claude 호출은 최대 4회다. v1에 등록한 중대 이견을 v2에서 해결했는지 검사한다. 실제 결함의 내용은 DB의 반례와 대조하고 생성 소스를 확인한 후 `node scripts/inventory-check.mjs <inventory.mjs 경로>`로 별도 실행 검증한다.
+
+두 Cerium 실험 실행기는 이벤트가 있으면 실행 폴더의 `metrics.json`에 참여자별 턴, 도구명, 요청·응답 JSON 바이트, 경과 시간과 토큰 수를 기록한다. 단계는 그 턴의 도구명으로 분류하므로 한 턴에서 여러 작업을 했다면 합산된다. `net`은 캐시 읽기를 제외한 입력과 출력, `total`은 캐시 읽기 포함 합계다. `codexRequests`는 Codex의 ContextReported 알림으로 센 내부 요청 수이며 누적 토큰이 제공되면 중복 알림을 제외한다. 다른 제공자의 요청 수나 누락된 사용량은 추정하지 않는다. `complete`는 턴별 사용량 집계 여부이며 과제 통과 여부는 별도로 확인한다. 원본 이벤트에는 실험 문구가 포함될 수 있으므로 외부에 공유하지 않는다.
+
 ## 프로토콜과 제한
 
 - `convene`의 발신자가 발의자다. `join_session`으로 초대된 상대가 참여한다. 모든 변경 요청에는 같은 세션과 참여자 안에서 고유한 `requestId`를 사용한다. 재전송에는 같은 ID와 같은 입력을 사용한다.
@@ -120,7 +133,7 @@ node scripts/cerium-live.mjs --models  # 계정에 제공되는 모델 확인
 - 수정안 검토는 `get_changes(fromVersion)` 한 번으로 진행한다. `changes`에 변경 전후 본문, `relatedSections`에 간접 영향을 받는 구역 본문, `myPendingChallengeIds`에 본인이 확인할 중대 이견이 담긴다. 같은 MCP 연결에서 마지막 변경분을 받은 뒤 세션 상태가 그대로라면 기본 `get_context`는 중복 본문 대신 `alreadyProvidedBy`를 반환한다. 문맥 복구 시 `sections` 또는 `specVersion`을 명시한다. Legacy Build는 작업 목록이 포함된 `get_context`만 사용한다.
 - 명세의 `## 제목`을 고정하고 `revise`에 `dependencies: [{"section":"재시도","dependsOn":["저장"]}]`을 전달한다. 생략하면 이전 관계를 유지하며 빈 배열은 관계를 제거한다. `challenge` 또는 `resolve_challenge`에 `sections: ["재시도"]`를 지정한다. 해당 구역이나 직간접 의존 대상이 바뀌면 중대 이견을 다시 연다. 범위가 없는 중대 이견은 전체에 적용한다. 중복 제목이나 코드 블록이 있는 문서는 전체 단위로 취급한다.
 - Critical과 Major만 승인을 막는다. 제기자가 수정 근거를 확인하고 해결한다. Minor와 Preference는 보고서에 남긴 채 진행할 수 있다. 새 버전마다 비작성자가 변경분을 확인하고 `approve`한 뒤 `commit_spec`, `finalize`한다.
-- `get_budget`은 명세 버전 수와 `reserve_call`로 예약한 호출 수를 센다. 기본값은 start_peerflow에서 2회와 4회, convene에서 2회와 8회다. Cerium이 PeerFlow를 통하지 않고 실행한 호출이나 실제 토큰 사용량은 통제하지 않는다.
+- `get_budget`은 명세 버전 수와 `reserve_call` 또는 `revise(reserveCall=true)`로 예약한 호출 수를 센다. 기본값은 start_peerflow에서 2회와 4회, convene에서 2회와 8회다. Cerium이 PeerFlow를 통하지 않고 실행한 호출이나 실제 토큰 사용량은 통제하지 않는다.
 - `report_blocker`는 현재 세션을 차단한다. 복구 가능한 중단에는 pause_session을 쓴다. SQLite 재연결 시 기존 명세, 검토 이력, 미완료 상태를 다시 읽을 수 있다.
 - 서버 인자에 고정한 참여자 ID는 같은 PC에서 프로세스를 직접 실행하거나 DB를 읽을 수 있는 사용자를 격리하지 않는다. 초안 비공개는 PeerFlow 도구 응답 범위에서 보장한다. 초안은 로컬 SQLite에 평문으로 보존된다. 알려진 일부 인증값 형식만 차단하므로 비밀정보는 입력하지 않는다.
 ## 독립 실행용 Legacy Build와 복구

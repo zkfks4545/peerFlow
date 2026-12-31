@@ -99,6 +99,43 @@ describe("Review protocol", () => {
     expect(() => revise(1)).toThrow("SESSION_CLOSED");
   });
 
+  it("reserves with a draft once and rolls back a failed combined revision", () => {
+    call("A","convene",{...init,workflow:"Confirm"});
+    const first={baseVersion:0,specification:"## Keep\nunchanged\n## Edit\nold",rationale:"draft",reserveCall:true};
+    const receipt=write("A","revise",first);
+    expect(receipt).toMatchObject({version:1,reservation:{number:1,remaining:0}});
+    expect(receipt).not.toHaveProperty("joined");
+    expect(write("A","revise",first)).toEqual(receipt);
+    write("B","join_session");
+    const next={requestId:"v2",baseVersion:1,replacements:[{section:"Edit",text:"new"}],rationale:"fix"};
+    expect(()=>write("B","revise",{...next,reserveCall:true})).toThrow("INITIATOR_ONLY");
+    expect(()=>write("A","revise",{...next,reserveCall:true})).toThrow("CALL_LIMIT");
+    expect(call("A","get_budget")).toMatchObject({roundsUsed:1,callsReserved:1});
+    expect(()=>write("A","revise",{...next,replacements:[{section:"X",text:"bad"}]})).toThrow("UNKNOWN_SECTION");
+    expect(()=>write("A","revise",{...next,replacements:[{section:"Edit",text:"bad\n## New"}]})).toThrow("INVALID_REPLACEMENT");
+    write("A","revise",next);
+    expect(call("B","get_context")).toMatchObject({specification:{specification:"## Keep\nunchanged\n## Edit\nnew"}});
+    expect(()=>write("A","revise",{...next,requestId:"stale"})).toThrow("STALE_VERSION");
+  });
+
+  it("finishes only a peer-approved spec as lead and preserves both events on retry", () => {
+    call("A","convene",{...init,workflow:"Confirm",mode:"Build"});
+    revise();
+    write("B","join_session");
+    const close={version:1,finalize:true};
+    expect(()=>write("A","commit_spec",close)).toThrow("APPROVAL_REQUIRED");
+    challenge(1);
+    expect(()=>write("A","commit_spec",close)).toThrow("BLOCKING_CHALLENGE");
+    write("B","resolve_challenge",{challengeId:1,...version1});
+    write("B","approve",version1);
+    expect(()=>write("B","commit_spec",close)).toThrow("INITIATOR_ONLY");
+    const result=write("A","commit_spec",close);
+    expect(result).toMatchObject({phase:"COMPLETED",version:1,approval:{reviewer:"B"},handoff:{verification:"pending"}});
+    expect(result).not.toHaveProperty("specification");
+    expect(write("A","commit_spec",close)).toEqual(result);
+    expect(call("A","get_changes",{after:6})).toMatchObject({events:[{type:"commit_spec"},{type:"finalize"}]});
+  });
+
   it("hands off a single draft with advisory notes",()=>{
     call("A","convene",{...init,workflow:"Confirm",mode:"Build"});
     revise();

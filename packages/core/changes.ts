@@ -49,3 +49,25 @@ export function diff(previous: Draft | undefined, next: Draft) {
   }
   return {changes, affected: [...affected], ...((reordered || changes.some(c => c.before === null || c.after === null)) && {order})};
 }
+
+// Apply only body edits. Keep the original headings, order and surrounding text.
+export function replaceSections(original: string, edits: {section:string; text:string}[]) {
+  const parts = split(original);
+  const pending = new Map(edits.map(e => [e.section, e.text]));
+  check(pending.size === edits.length, "INVALID_REPLACEMENT");
+  for (const key of pending.keys()) check(key !== "@document" && parts.has(key), "UNKNOWN_SECTION");
+  const result = original.split(/^(?=## +\S)/m).map(chunk => {
+    const heading = /^## +([^\r\n]+)/.exec(chunk);
+    if (!heading) return chunk;
+    const body = pending.get(heading[1]!.trim());
+    if (!body) return chunk;
+    const eol = chunk.includes("\r\n") ? "\r\n" : "\n";
+    return heading[0] + eol + body + (chunk.endsWith("\n") ? eol : "");
+  }).join("");
+  const updated = split(result);
+  check(result.length <= 4000 && updated.size === parts.size, "INVALID_REPLACEMENT");
+  for (const [key, old] of parts) {
+    check(updated.get(key) === (pending.get(key) ?? old).replaceAll("\r\n","\n"), "INVALID_REPLACEMENT");
+  }
+  return result;
+}

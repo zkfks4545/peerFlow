@@ -12,8 +12,8 @@ import { identifier, Rejected, tools, workflow } from "../core/protocol.js";
 import { ReviewStore } from "../storage/sqlite.js";
 
 async function start() {
-  const { values: { db: explicitDb, actor, root: explicitRoot, worktrees, auto } } = parseArgs({ options: {
-    auto: { type:"boolean" }, worktrees: { type: "boolean" }, root: { type: "string" }, db: { type: "string" }, actor: { type: "string" },
+  const { values: { "review-only": reviewOnly, db: explicitDb, actor, root: explicitRoot, worktrees, auto } } = parseArgs({ options: {
+    "review-only": {type:"boolean"}, auto: { type:"boolean" }, worktrees: { type: "boolean" }, root: { type: "string" }, db: { type: "string" }, actor: { type: "string" },
   } });
   let db=explicitDb;
   let root=explicitRoot;
@@ -44,6 +44,7 @@ async function start() {
     if (risk === "routine" && !peer && !choice) {
       return {content:[{type:"text",text:JSON.stringify({workflow:"Solo", mode:input.mode, calls:0})}]};
     }
+    if (reviewOnly && choice === "Legacy" && input.mode === "Build") throw new Rejected("MANAGED_BUILD_DISABLED");
     const selected = choice ?? (risk === "high" ? "Independent" : "Confirm");
     const partner=peer==="agy"?"antigravity":peer??(actor==="codex"?"claude":"codex");
     const result=store.run(actor,"convene",{...options,workflow:selected === "Legacy" ? undefined : selected,sessionId,requestId:"start",peer:partner});
@@ -71,13 +72,20 @@ async function start() {
   // Keep only a receipt for the latest delta on this actor's stdio connection.
   // Resource reads and other clients must never suppress a reviewer's first read.
   let lastDelta: { sessionId: string; sequence: number } | undefined;
+  const managed = new Set(["list_tasks","claim_task","reserve_scope","release_task",
+    "submit_result","submit_evidence","review_result","request_reopen","recover_task"]);
   for (const [name, { schema, description }] of Object.entries(tools)) {
+    if (reviewOnly && managed.has(name)) continue;
     const read = name.startsWith("get_") || name === "list_tasks";
     server.registerTool(name, {
       description, inputSchema: schema,
       annotations: { readOnlyHint: read, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     }, (input: unknown): CallToolResult => {
       try {
+        if (reviewOnly && name === "convene") {
+          const options = input as {mode?:string; workflow?:string};
+          if (options.mode === "Build" && !options.workflow) throw new Rejected("MANAGED_BUILD_DISABLED");
+        }
         const result = store.run(actor, name, input);
         let response = result;
         if (name === "get_changes" && "changes" in result) {

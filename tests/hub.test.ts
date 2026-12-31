@@ -95,7 +95,8 @@ it("shares session within a folder and isolates a second folder",async()=>{
       expect(result.isError).toBeFalsy();
       return JSON.parse((result.content as {text:string}[])[0]!.text);
     };
-    await send(a,"revise",{baseVersion:0,specification:"atomic",rationale:"no duplicate debit"});
+    expect(await send(a,"revise",{baseVersion:0,specification:"atomic",rationale:"no duplicate debit",reserveCall:true}))
+      .toMatchObject({reservation:{number:1,remaining:3}});
     await send(agy,"join_session");
     await send(agy,"approve",{version:1,evidence:"single transaction"});
     await send(a,"commit_spec",{version:1});

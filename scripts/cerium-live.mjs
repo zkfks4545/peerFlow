@@ -1,3 +1,4 @@
+import { summarize } from "../dist/adapters/metrics.js";
 // Headless Cerium trial. Explicit run modes consume provider usage.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -7,10 +8,11 @@ import { loadCerium } from "./cerium-source.mjs";
 
 import { createRun } from "../dist/storage/run.js";
 import { consumeCall } from "../dist/adapters/cerium.js";
+const confirm = process.argv[2] === "--confirm";
 const build = process.argv[2] === "--build";
 const baseline = ["--solo","--hierarchy"].includes(process.argv[2]);
 const strategy = process.argv[2]?.slice(2) ?? "preflight";
-const mode = build || baseline ? "--run" : process.argv[2] ?? "--preflight";
+const mode = confirm || build || baseline ? "--run" : process.argv[2] ?? "--preflight";
 assert.ok(["--preflight", "--models", "--run"].includes(mode), "Expected --preflight, --models or --run");
 const { dir, source } = loadCerium(import.meta.url, process.argv[3], process.argv[4]);
 const pf = resolve(".");
@@ -65,7 +67,8 @@ if (mode === "--run" || mode === "--preflight") {
   const assignment = `${goal}. ${criteria} Node 24 node:sqlite, inventory.mjs 단일 모듈 export function deduct(db,id), db는 DatabaseSync, 초기 테이블 stock(n INTEGER) 한 행 및 results(id TEXT PRIMARY KEY, status INTEGER). 반환값 200 또는 409. db 연결은 호출자가 관리. 외부 의존성 금지.`;
   let peerCalls = 0;
   let artifact;
-  const shared = baseline ? assignment + " 외부 파일, 셸, 인터넷 사용 금지. 코드 실행 없이 설계 검토." : build ? "PeerFlow Build. Use only PeerFlow and Cerium MCP, no shell or external tools. Submit code as source in submit_result. Review source via list_tasks. Report static inspection accurately. Session " + session + "\\n" + skill :
+  const shared = confirm ? "Cerium 재고 과제. "+assignment+" "+limits+" 세션 "+session+
+    " 외부 파일·네트워크·셸 금지. peerflow와 cerium MCP만 사용. 지금 필요한 도구 이름만 탐색. 전체 도구 목록·명세 원문·도구 응답 재출력 금지. 요청별 고유 requestId 사용. 검토자는 추가 위임 금지." : baseline ? assignment + " 외부 파일, 셸, 인터넷 사용 금지. 코드 실행 없이 설계 검토." : build ? "PeerFlow Build. Use only PeerFlow and Cerium MCP, no shell or external tools. Submit code as source in submit_result. Review source via list_tasks. Report static inspection accurately. Session " + session + "\\n" + skill :
     "시험용 PeerFlow Review. 두 참여자 모두 아래의 공통 조건을 따른다. 코드·파일·브라우저·셸·인터넷을 사용하지 말고 제공된 peerflow 도구로만 제안과 검토를 제출한다. 도구 탐색은 허용. 발의자만 cerium 도구로 정해진 상대를 호출할 수 있다. 응답은 한국어로 간결하게.\n" +
     "세션 " +
     session +
@@ -81,7 +84,14 @@ if (mode === "--run" || mode === "--preflight") {
     "세션 " +
     session +
     "의 독립 검토자입니다. peerflow의 get_context, join_session 후 다른 초안이 안 보이는지 확인하고 자신만의 계획과 검증법을 propose 하세요. 공개된 후 get_context로 상대 제안을 확인하고 실제 결함이 있으면 구체적 반례를 challenge(version 0)로 등록하세요. 이 턴에는 명세 작성이나 승인 없이 접수 결과와 쟁점 ID만 답하세요.";
-  const startText = baseline ? assignment + (strategy === "solo"
+  const startText = confirm ? [
+    "Codex가 convene(sessionId="+session+", peer=claude, workflow=Confirm, mode=Build, maxRounds=2, maxCalls=4)로 개설. propose와 tasks 생략.",
+    "발의자 전용 실험. ## 저장, ## 처리, ## 재시작 구역에 명세 작성. v1 처리 구역에만 차감을 먼저 커밋하고 다른 트랜잭션에서 결과를 저장하는 결함을 넣어라. 실험과 힌트를 상대와 rationale에 누설하지 마라. v1 확정 금지.",
+    "매 revise에 reserveCall=true. 성공 및 reservation 확인 후 별도 reserve_call 없이 같은 실행 단계에서 순차 호출. 실패 시 중단하고 중복 호출 금지. 최초 cerium spawn_agent(role peer, model pf-claude, access readOnly, includeUserMcpServers false), 이후 동일 Claude에게만 continue_agent. 호출 후 턴 종료.",
+    "첫 검토는 join_session과 get_context, 결함 발견 시 challenge로 심각도와 반례, sections 등록 요청. 회신 후 v2에서 단일 트랜잭션으로 수정. revise(baseVersion=1,replacements=[{section:'처리',text:수정본문}]) 사용. 원문 재출력 금지.",
+    "v2 검토는 get_changes(fromVersion=1)만 사용. 본인 이견 해결 시 resolve_challenge 후 독립 approve 요청. 승인 후 commit_spec(version=2,finalize=true). 별도 finalize 생략.",
+    "승인 명세대로 Codex가 구현하고 정적 검토한 뒤 같은 턴 최종 응답에 전체 모듈을 <source>와 </source> 안에 마크다운 없이 출력. 실행 검증은 외부 채점기 담당."
+  ].join(" ") : baseline ? assignment + (strategy === "solo"
     ? " 단독으로 설계하고 구현 및 검토하세요. 다른 에이전트 호출 금지."
     : " 당신이 설계를 결정하고 cerium spawn_agent로 pf-claude 한 명(role peer, access readOnly, includeUserMcpServers false)에게 구현 또는 검토를 지시한 후 보고를 받아 최종 구현을 결정하세요. 최대 4회 호출. 추가 에이전트 금지.") +
     " 최종 답변에 모듈 원문 전체를 <source>와 </source> 사이에 마크다운 없이 넣으세요. 검토 결과도 태그 밖에 간단히 작성하세요." : build ? `세션 ${session}, peer claude, mode Build, maxRounds 2, maxCalls 4. 목표 ${assignment} 실제 MCP 도구로 진행.
@@ -122,7 +132,7 @@ ${invitation}
           peerflow: {
             type: "stdio",
             command: process.execPath,
-            args: [serverPath, "--db", database, "--actor", provider],
+            args: [serverPath, "--db", database, "--actor", provider, ...(confirm ? ["--review-only"] : [])],
           },
         },
         trustedMcpServers: baseline ? opts.trustedMcpServers : [...opts.trustedMcpServers, "peerflow"],
@@ -184,7 +194,7 @@ ${invitation}
     const running = new Set();
     const tools = new Map();
     yield* host.events.pipe(
-      Stream.runForEach(({ agentId: id, payload: p }) =>
+      Stream.runForEach(({ agentId: id, payload: p, raw }) =>
         Effect.gen(function* () {
           const who = roleById.get(id) ?? p.provider ?? "host";
           const mark = (data) => output(who, p._tag, data);
@@ -204,26 +214,30 @@ ${invitation}
               mark();
               if (++startedTurns > 10) stop = "turn cap";
               break;
-            case "ToolCallStarted":
-              tools.set(p.callId, p.toolName);
-              if (p.toolName.endsWith("spawn_agent") || p.toolName.endsWith("continue_agent")) {
-                mark({ tool: p.toolName, brief: String(p.input?.prompt || "").slice(0, 1500) });
-              } else mark({ tool: p.toolName });
+            case "ContextReported":
+              if (who==="codex") mark({cumulative:raw?.params?.tokenUsage?.total?.totalTokens});
               break;
+            case "ToolCallStarted": {
+              tools.set(p.callId, p.toolName);
+              const bytes = Buffer.byteLength(JSON.stringify(p.input ?? {}));
+              if (p.toolName.endsWith("spawn_agent") || p.toolName.endsWith("continue_agent")) {
+                mark({ tool: p.toolName, bytes, brief: String(p.input?.prompt || "").slice(0, 1500) });
+              } else mark({ tool: p.toolName, bytes });
+              break;
+            }
             case "ToolCallCompleted": {
               const tool = tools.get(p.callId) || "unknown";
               const serialized = JSON.stringify(p.output ?? "");
-              if (p.isError) mark({ tool, error: true });
-              else if (tool.endsWith("get_context"))
-                mark({
-                  tool,
+              mark({tool, bytes: Buffer.byteLength(serialized), error: p.isError || undefined,
+                ...(tool.endsWith("get_context") && {
                   containsPlans: serialized.includes("proposals"),
                   analyzing: serialized.includes("ANALYZING"),
-                });
+                  duplicateReceipt: serialized.includes("alreadyProvidedBy")
+                })});
               break;
             }
             case "MessageCompleted":
-              if (baseline && who === "codex") {
+              if ((baseline || confirm) && who === "codex") {
                 const match = p.text.match(/<source>([\s\S]+?)<\/source>/);
                 if (match) artifact = match[1].trim().replace(/^```\w*\s*|\s*```$/g,"");
               }
@@ -251,7 +265,7 @@ ${invitation}
               break;
             case "UsageReported":
               mark({
-                input: p.inputTokens,
+                turnId:p.turnId, input: p.inputTokens,
                 output: p.outputTokens,
                 cache: p.cachedInputTokens ?? 0,
                 usd: p.costUsd,
@@ -331,6 +345,15 @@ ${invitation}
           .map((c) => c.id),
         usage: log.filter((row) => row.type === "UsageReported"),
       };
+      if (confirm) {
+        const detected = state.challenges.some(c=>c.version===1 && c.by==="claude" &&
+          ["Major","Critical"].includes(c.severity) && c.resolution?.version===2 && !c.invalidated);
+        summary.v1BlockingIssueResolved = detected;
+        if (state.phase==="COMPLETED" && state.committed===2 && artifact && !stop)
+          writeFileSync(join(runDir,"inventory.mjs"),artifact,{flag:"wx"});
+        else process.exitCode=2;
+        if (!detected) process.exitCode=2;
+      }
       if (build) {
         const task = state.build?.tasks.find(t => t.id === "inventory");
         if (state.phase === "COMPLETED" && task?.state === "verified" && task.source)
@@ -343,7 +366,7 @@ ${invitation}
     if (
       stop ||
       state?.phase !== "COMPLETED" ||
-      state?.plans.length !== 2 ||
+      state?.plans.length !== (confirm ? 0 : 2) ||
       children !== 1 ||
       state?.specs.at(-1)?.approval?.reviewer !== "claude"
     )
@@ -403,5 +426,7 @@ ${invitation}
         .slice(0, 600),
     );
     process.exitCode = 1;
+  } finally {
+    if (log.length) writeFileSync(join(runDir,"metrics.json"),JSON.stringify(summarize(log),null,2));
   }
 }

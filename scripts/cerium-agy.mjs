@@ -1,3 +1,4 @@
+import { summarize } from "../dist/adapters/metrics.js";
 // Headless Cerium trial. Explicit run modes consume provider usage.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -139,7 +140,7 @@ if (mode === "--run" || mode === "--preflight") {
     const running = new Set();
     const tools = new Map();
     yield* host.events.pipe(
-      Stream.runForEach(({ agentId: id, payload: p }) =>
+      Stream.runForEach(({ agentId: id, payload: p, raw }) =>
         Effect.gen(function* () {
           const who = roleById.get(id) ?? p.provider ?? "host";
           const mark = (data) => output(who, p._tag, data);
@@ -159,22 +160,26 @@ if (mode === "--run" || mode === "--preflight") {
               mark();
               if (++startedTurns > 20) stop = "turn cap";
               break;
-            case "ToolCallStarted":
-              tools.set(p.callId, p.toolName);
-              if (p.toolName.endsWith("spawn_agent") || p.toolName.endsWith("continue_agent")) {
-                mark({ tool: p.toolName, brief: String(p.input?.prompt || "").slice(0, 1500) });
-              } else mark({ tool: p.toolName });
+            case "ContextReported":
+              if (who==="codex") mark({cumulative:raw?.params?.tokenUsage?.total?.totalTokens});
               break;
+            case "ToolCallStarted": {
+              tools.set(p.callId, p.toolName);
+              const bytes = Buffer.byteLength(JSON.stringify(p.input ?? {}));
+              if (p.toolName.endsWith("spawn_agent") || p.toolName.endsWith("continue_agent")) {
+                mark({ tool: p.toolName, bytes, brief: String(p.input?.prompt || "").slice(0, 1500) });
+              } else mark({ tool: p.toolName, bytes });
+              break;
+            }
             case "ToolCallCompleted": {
               const tool = tools.get(p.callId) || "unknown";
               const serialized = JSON.stringify(p.output ?? "");
-              if (p.isError) mark({ tool, error: true });
-              else if (tool.endsWith("get_context"))
-                mark({
-                  tool,
+              mark({tool, bytes: Buffer.byteLength(serialized), error: p.isError || undefined,
+                ...(tool.endsWith("get_context") && {
                   containsPlans: serialized.includes("proposals"),
                   analyzing: serialized.includes("ANALYZING"),
-                });
+                  duplicateReceipt: serialized.includes("alreadyProvidedBy")
+                })});
               break;
             }
             case "MessageCompleted":
@@ -202,7 +207,7 @@ if (mode === "--run" || mode === "--preflight") {
               break;
             case "UsageReported":
               mark({
-                input: p.inputTokens,
+                turnId:p.turnId, input: p.inputTokens,
                 output: p.outputTokens,
                 cache: p.cachedInputTokens ?? 0,
                 usd: p.costUsd,
@@ -343,5 +348,7 @@ if (mode === "--run" || mode === "--preflight") {
         .slice(0, 600),
     );
     process.exitCode = 1;
+  } finally {
+    if (log.length) writeFileSync(join(logDir,"metrics.json"),JSON.stringify(summarize(log),null,2));
   }
 }

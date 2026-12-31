@@ -125,6 +125,17 @@ export function fixture(store: ReviewStore, extra = {}) {
   return call;
 }
 
+it("cannot skip managed implementation with combined finalization",()=>{
+  const store=new ReviewStore(":memory:");
+  try {
+    const call=fixture(store);
+    call("a","revise",{baseVersion:0,specification:"spec",rationale:"plan",tasks:[{id:"t",description:"task",paths:["file"]}]});
+    call("b","approve",{version:1,evidence:"ok"});
+    expect(()=>call("a","commit_spec",{version:1,finalize:true})).toThrow("MANAGED_BUILD_REQUIRED");
+    expect(call("a","commit_spec",{version:1})).toMatchObject({phase:"IMPLEMENTING"});
+  } finally { store.close(); }
+});
+
 it("checks actual changes, independent proof, claims, reopening and export", () => {
   const root = mkdtempSync(join(tmpdir(),"pf-"));
   execFileSync("git",["init","-q",root]);
