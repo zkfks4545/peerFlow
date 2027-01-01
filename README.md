@@ -1,6 +1,46 @@
-# PeerFlow 0.1 · 2인 Review와 Build
+# PeerFlow · AI 두 모델의 명세 검토를 기록하는 MCP 서버
 
-필요한 사안에 동료 한 명을 초대해 명세를 검토하는 로컬 MCP 서버다. Cerium이 구현과 결과 검수를 맡는다. [프로젝트 요구사항](project.md) · [개발 계획](DEVELOPMENT_PLAN.md)
+**v0.1.0 · MVP 완료 · 신규 기능 개발 동결**
+
+TypeScript · Node.js · SQLite · Model Context Protocol · Cerium
+
+한 모델이 설계에서 놓친 조건을 다른 모델이 찾았을 때, 그 문제가 해결되기 전에 구현을 시작하지 않도록 만든 로컬 협업 도구다. Cerium을 수정하지 않고 기존 Hub와 연결했다. PeerFlow는 명세 버전과 이견, 승인 근거를 관리하고 Cerium은 구현과 결과 검수를 맡는다.
+
+[실험 보고서](docs/EXPERIMENTS.md) · [12회 측정 데이터](docs/experiments.csv) · [MVP 인수 기록](docs/acceptance.md) · [설계 요구사항](project.md) · [개발 기록](DEVELOPMENT_PLAN.md)
+
+## 독립 검토가 구현 품질을 높였을까?
+
+실제 Cerium에서 Codex와 Claude를 사용해 결제·환불, 호환성 리팩터링, 데이터 이관·복구, 정보 분리 과제를 비교했다. 과제별로 각 방식을 한 번씩 실행했다.
+
+| 방식 | 비공개 인수 시험 | 누적 시간 | 캐시 읽기 제외 토큰 |
+|---|---:|---:|---:|
+| Codex 단독 | 140/140 | 120.9초 | 50,790 |
+| Cerium 계층형 | 140/140 | 356.0초 | 108,407 |
+| PeerFlow Confirm | 140/140 | 423.6초 | 143,746 |
+
+**명세 오류를 차단하는 과정은 확인했지만 최종 품질 우위는 확인하지 못했다.** Confirm은 단독의 3.50배 시간과 2.83배 토큰을 사용했다. 모든 방식이 만점을 받아 추가적인 품질 차이를 구별하기 어려웠다. 이 결과를 바탕으로 MVP에서 기능 개발을 마무리했다.
+
+## 한 건의 이견이 해결되는 과정
+
+실험에서 Codex는 물류팀 규정을, Claude는 품질팀 규정을 받았다. Codex가 작성한 초안은 예약 시점에만 재고가 유효하면 출고 대상으로 인정했다. Claude는 예약 종료까지 유효해야 한다는 조건을 근거로 승인을 보류했다.
+
+```mermaid
+sequenceDiagram
+    participant C as Codex
+    participant P as PeerFlow
+    participant R as Claude
+    C->>P: 물류 규정으로 명세 v1 작성
+    R->>P: 품질 규정과 충돌하는 Major 이견 등록
+    P-->>C: 확정 보류 및 수정 근거 전달
+    C->>P: 명세 v2 제출
+    R->>P: 변경분 확인 후 이견 해결 및 승인
+    C->>P: 승인된 v2 확정
+    P-->>C: Cerium에서 구현 진행
+```
+
+[검토 상태 전이](packages/core/review.ts) · [변경 영향 계산](packages/core/changes.ts) · [사용량 집계](packages/adapters/metrics.ts)
+
+**모델 호출 없이 체험하기** — Node.js 24.11 이상에서 저장소를 복제한 뒤 `node scripts/setup.mjs --demo`를 실행한다. Windows에서는 `demo.cmd`로 시작할 수 있다. 첫 설치에는 인터넷이 필요하다. 아래 Cerium 연동은 선택 사항이다.
 
 ## Cerium에서 한 번에 설치하기
 
@@ -44,7 +84,7 @@ node scripts/setup.mjs
 | `.peerflow/generated/` | 현재 PC의 경로로 Codex용 `codex.toml`과 Claude용 `claude.json` 등록 예시를 다시 쓴다. 사용자 설정은 자동 변경하지 않는다. |
 | SQLite, 로그, 환경변수, 인증 정보 | 다른 PC로 복사하지 않는다. DB는 서버를 처음 실행할 때 새로 생성된다. 기존 세션 이전은 별도 작업이다. 실제 계정은 각 CLI에서 로그인한다. |
 
-### 후속 개발
+### 로컬 빌드와 테스트
 
 `git pull --ff-only` 뒤 또는 폴더를 옮긴 뒤 `node scripts/setup.mjs`를 다시 실행한다. 아래 명령은 npm 또는 pnpm으로 실행할 수 있다. 패키지 버전 변경에는 지정된 pnpm을 사용하고 `pnpm-lock.yaml`도 함께 커밋한다.
 
